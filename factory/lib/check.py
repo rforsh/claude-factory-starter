@@ -7,6 +7,7 @@ Usage: check.py <kind> <file> [args]
   spec   <spec.md>
   build  <build.md> <worktree> <base-sha>
   review <review-<lens>.md>
+  approve <approve.md>
 """
 import json
 import os
@@ -101,8 +102,17 @@ def check_review(path):
         fail("review", "first line must be 'VERDICT: PASS' or 'VERDICT: CHANGES', got %r" % line, path)
 
 
+def check_approve(path):
+    """The first line is APPROVE or ESCALATE. An ESCALATE needs a reason, because it becomes a comment."""
+    lines = read("approve", path).splitlines()
+    if lines[0].strip() not in ("APPROVE", "ESCALATE"):
+        fail("approve", "first line must be 'APPROVE' or 'ESCALATE', got %r" % lines[0].strip(), path)
+    if lines[0].strip() == "ESCALATE" and not "".join(lines[1:]).strip():
+        fail("approve", "an ESCALATE needs a reason after the first line", path)
+
+
 CHECKS = {"intake": (check_intake, 1), "spec": (check_spec, 1), "build": (check_build, 3),
-          "review": (check_review, 1)}
+          "review": (check_review, 1), "approve": (check_approve, 1)}
 
 if __name__ == "__main__":
     kind = sys.argv[1] if len(sys.argv) > 1 else ""

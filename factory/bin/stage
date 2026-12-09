@@ -9,7 +9,7 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 
 cmd="factory/bin/stage"
-STAGES="intake spec build review"
+STAGES="intake spec build review approve"
 [ "${1:-}" != --list ] || { echo "$STAGES"; exit 0; }
 stage="${1:-}"
 job="${2:-}"
@@ -49,6 +49,15 @@ stage_cfg() {
       TURNS=40
       BUDGET=5.00
       WHERE=worktree
+      ;;
+    approve)
+      PROFILE=reviewer
+      OUT=approve.md
+      TOOLS="Read,Grep,Glob,Write"
+      ALLOWED="Read(/{{JOB_DIR}}/**),Grep(/{{JOB_DIR}}/**),Glob(/{{JOB_DIR}}/**),Write(/{{JOB_DIR}}/approve.md)"
+      TURNS=5
+      BUDGET=0.25
+      WHERE=job
       ;;
     review)
       # One run per lens. The lens decides the output file and the model, from stages/routing.json.
@@ -92,7 +101,7 @@ build_cmd() {
 run_all_lenses() {
   local entry l rc=0 changes=0 f
   "$FACTORY_ROOT/factory/bin/reviewers" "$job" > /dev/null || exit 1
-  for entry in $(job_get "$job" reviewers | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do
+  for entry in $(job_get "$job" reviewers | "$FACTORY_PY" -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do
     l="${entry%%:*}"
     "$FACTORY_ROOT/factory/bin/stage" review "$job" "$l" || rc=1
   done
@@ -122,6 +131,18 @@ prepare() {
       [ -f "$r" ] || continue
       cp "$r" "$JOB_DIR/worktree/REVIEW-$(basename "$r" .md | sed 's/^review-//').md"
     done
+  fi
+  if [ "$stage" = approve ]; then
+    # Approve judges a job whose gate and reviews are done. A missing or failing one stops it here.
+    [ -f "$JOB_DIR/gate.json" ] || die "$cmd" "the gate has not run for this job" "$JOB_DIR/gate.json"
+    grep -q '"passed": true' "$JOB_DIR/gate.json" || die "$cmd" "the gate did not pass for this job" "$JOB_DIR/gate.json"
+    local r n=0
+    for r in "$JOB_DIR"/review-*.md; do
+      [ -f "$r" ] || continue
+      n=$((n + 1))
+      [ "$(head -1 "$r")" = "VERDICT: PASS" ] || die "$cmd" "a review did not pass" "$r"
+    done
+    [ "$n" -gt 0 ] || die "$cmd" "the review stage has not run for this job" "$JOB_DIR/review-code.md"
   fi
   if [ "$stage" = review ]; then
     [ -f "$JOB_DIR/build.md" ] || die "$cmd" "the build stage has not run for this job" "$JOB_DIR/build.md"
@@ -194,16 +215,16 @@ real_stage() {
 }
 
 record_cost() {
-  python3 "$FACTORY_ROOT/factory/lib/job.py" add-cost-from "$job" "$JOB_DIR/stage-$stage.json" ||
+  "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/job.py" add-cost-from "$job" "$JOB_DIR/stage-$stage.json" ||
     die "$cmd" "cannot read the stage cost" "$JOB_DIR/stage-$stage.json"
 }
 
 # check_stage: the stage passes only when its output file holds a known verdict.
 check_stage() {
   case "$stage" in
-    build) python3 "$FACTORY_ROOT/factory/lib/check.py" build "$JOB_DIR/$OUT" "$JOB_DIR/worktree" "$(base_of_job)" ;;
-    review) python3 "$FACTORY_ROOT/factory/lib/check.py" review "$JOB_DIR/$OUT" ;;
-    *) python3 "$FACTORY_ROOT/factory/lib/check.py" "$stage" "$JOB_DIR/$OUT" ;;
+    build) "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/check.py" build "$JOB_DIR/$OUT" "$JOB_DIR/worktree" "$(base_of_job)" ;;
+    review) "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/check.py" review "$JOB_DIR/$OUT" ;;
+    *) "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/check.py" "$stage" "$JOB_DIR/$OUT" ;;
   esac
 }
 
@@ -212,10 +233,14 @@ pass_stage() {
   case "$stage" in
     intake)
       local fields decision risk surfaces
-      fields="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["decision"], d["risk"], json.dumps(d["surfaces"]).replace(" ", ""))' "$JOB_DIR/$OUT")"
+      fields="$("$FACTORY_PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["decision"], d["risk"], json.dumps(d["surfaces"]).replace(" ", ""))' "$JOB_DIR/$OUT")"
       read -r decision risk surfaces <<< "$fields"
       job_set "$job" "risk=$risk" "surfaces=$surfaces"
       [ "$decision" = reject ] && job_set "$job" status=rejected
+      ;;
+    approve)
+      # APPROVE marks the job approved. ESCALATE stops it for a person, with the reason on the pull request.
+      if [ "$(head -1 "$JOB_DIR/$OUT")" = APPROVE ]; then job_set "$job" status=approved; else job_set "$job" status=needs-human; fi
       ;;
   esac
   return 0
@@ -243,7 +268,7 @@ cd "$FACTORY_ROOT"
 
 # trace <start|end>: tests set FACTORY_TRACE to a file and read when each stage ran.
 trace() {
-  [ -z "${FACTORY_TRACE:-}" ] || python3 -c 'import sys,time; print(time.time(), sys.argv[1], sys.argv[2], sys.argv[3])' "$1" "$job" "$stage" >> "$FACTORY_TRACE"
+  [ -z "${FACTORY_TRACE:-}" ] || "$FACTORY_PY" -c 'import sys,time; print(time.time(), sys.argv[1], sys.argv[2], sys.argv[3])' "$1" "$job" "$stage" >> "$FACTORY_TRACE"
 }
 trap 'trace end' EXIT
 trace start

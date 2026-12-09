@@ -34,8 +34,8 @@ expect_eq "status with no jobs says so" "no jobs" "$(factory/bin/status)"
 export FACTORY_TRACE="$FACTORY_JOBS_DIR/trace-2.txt"
 export FACTORY_DRY_DELAY=0.5
 FACTORY_CONCURRENCY=2 factory/bin/run 001 002 003 004 > "$FACTORY_JOBS_DIR/out-2.txt"
-ready="$(grep -c ' ready stage=review' "$FACTORY_JOBS_DIR/out-2.txt" || true)"
-expect_eq "all four jobs reach ready" 4 "$ready"
+ready="$(grep -c ' approved stage=approve' "$FACTORY_JOBS_DIR/out-2.txt" || true)"
+expect_eq "all four jobs reach approved" 4 "$ready"
 expect_eq "at a cap of 2 the peak was 2 jobs at once" 2 "$(max_overlap "$FACTORY_TRACE")"
 
 # Two issues one at a time never overlap.
@@ -50,7 +50,7 @@ expect_eq "at a cap of 1 the peak is 1" 1 "$(max_overlap "$FACTORY_TRACE")"
 out="$(factory/bin/status)"
 case "$out" in JOB*ISSUE*STAGE*STATUS*RISK*ROUND*) pass "status prints a header" ;; *) flunk "status header: $out" ;; esac
 expect_eq "status lists four jobs and a header" 5 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
-case "$out" in *"job-004"*"ready"*"low"*) pass "status shows job-004 ready at low risk" ;; *) flunk "status: $out" ;; esac
+case "$out" in *"job-004"*"approved"*"low"*) pass "status shows job-004 approved at low risk" ;; *) flunk "status: $out" ;; esac
 printf 'not json' > "$FACTORY_JOBS_DIR/job-003/job.json"
 expect_err "an unreadable job is named with its path" "cannot read.*job-003/job.json.*Checked path" factory/bin/status
 finish

@@ -9,7 +9,7 @@ expect_eq "the queue lists the five practice issues" "001 002 003 004 005" "$(fa
 
 # One issue, start to finish: intake, spec, build, gate, review, then the draft pull request step.
 out="$(factory/bin/run 001)"
-case "$out" in *"job-001 ready stage=review round=1"*) pass "run 001 ends in a ready status line" ;; *) flunk "unexpected status line: $out" ;; esac
+case "$out" in *"job-001 approved stage=approve round=1"*) pass "run 001 ends in an approved status line" ;; *) flunk "unexpected status line: $out" ;; esac
 d="$FACTORY_JOBS_DIR/job-001"
 for f in issue.md intake.json spec.md build.md gate.json review-code.md diff.patch job.json; do
   expect_ok "the job folder holds $f" test -s "$d/$f"

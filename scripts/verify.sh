@@ -152,15 +152,15 @@ check_dry_run() {
     return 0
   fi
   # The run gets its own jobs folder and branch prefix, and is cleaned up after, so it never
-  # touches a real job. It must end in a ready status line, not only exit 0.
+  # touches a real job. It must end in an approved status line, not only exit 0.
   local tmp out
   tmp="$(mktemp -d)"
   out="$(FACTORY_DRY_RUN=1 FACTORY_JOBS_DIR="$tmp" FACTORY_BRANCH_PREFIX="factory-verify-$$" factory/bin/run 001)" || out="FAILED $out"
   FACTORY_JOBS_DIR="$tmp" FACTORY_BRANCH_PREFIX="factory-verify-$$" factory/bin/clean job-001 >/dev/null 2>&1 || true
   rm -rf "$tmp"
   case "$out" in
-    "job-001 ready "*) ok "dry-run factory on issue 001: $out" ;;
-    *) bad "factory/bin/run 001 did not end ready in dry-run mode, it printed: $out" ;;
+    "job-001 approved "*) ok "dry-run factory on issue 001: $out" ;;
+    *) bad "factory/bin/run 001 did not end approved in dry-run mode, it printed: $out" ;;
   esac
 }
 

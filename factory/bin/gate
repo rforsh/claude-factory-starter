@@ -21,7 +21,7 @@ job_set "$job" stage=gate status=running
 
 # write_result <passed> <exit> <sandbox> <hits-file> <log>: gate.json is the one record of the run.
 write_result() {
-  python3 - "$out" "$1" "$2" "$3" "$4" "$5" << 'PY'
+  "$FACTORY_PY" - "$out" "$1" "$2" "$3" "$4" "$5" << 'PY'
 import json, sys
 out, passed, code, sandbox, hits, log = sys.argv[1:7]
 protected = [l for l in open(hits).read().splitlines() if l]
@@ -39,7 +39,7 @@ log="$JOB_DIR/gate.log"
 git -C "$wt" diff --name-only "$base" HEAD > "$changed"
 
 # 1. A branch that changes a protected path fails without running anything.
-if ! python3 "$FACTORY_ROOT/factory/lib/protected.py" "$FACTORY_ROOT/stages/protected-paths.txt" "$changed" > "$hits"; then
+if ! "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/protected.py" "$FACTORY_ROOT/stages/protected-paths.txt" "$changed" > "$hits"; then
   write_result false 1 none "$hits" -
   job_set "$job" status=failed
   echo "$cmd: protected path changed: $(paste -sd' ' "$hits"). Checked path: $out" >&2

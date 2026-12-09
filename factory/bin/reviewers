@@ -11,7 +11,7 @@ cmd="factory/bin/reviewers"
 require_job "$cmd" "${1:-}"
 job="$1"
 [ -f "$JOB_DIR/intake.json" ] || die "$cmd" "intake has not run for this job" "$JOB_DIR/intake.json"
-list="$(python3 "$FACTORY_ROOT/factory/lib/routing.py" "$FACTORY_ROOT/stages/routing.json" "$JOB_DIR/intake.json")" ||
+list="$("$FACTORY_PY" "$FACTORY_ROOT/factory/lib/routing.py" "$FACTORY_ROOT/stages/routing.json" "$JOB_DIR/intake.json")" ||
   die "$cmd" "the routing table could not place this job" "$FACTORY_ROOT/stages/routing.json"
-job_set "$job" "reviewers=$(printf '%s\n' "$list" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')"
+job_set "$job" "reviewers=$(printf '%s\n' "$list" | "$FACTORY_PY" -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')"
 printf '%s\n' "$list"

@@ -6,7 +6,7 @@ set -euo pipefail
 # shellcheck source=../lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 
-python3 - "$FACTORY_JOBS_DIR" << 'PY'
+"$FACTORY_PY" - "$FACTORY_JOBS_DIR" << 'PY'
 import glob
 import json
 import os

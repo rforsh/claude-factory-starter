@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# factory/bin/merge <job>
+# The merge rules, in order:
+#   1. Only an approved job merges. Any other status stops here.
+#   2. A high risk job never merges by script. It becomes needs-human, and a person merges it.
+#   3. The base branch is merged into the job branch and the gate runs again on that result,
+#      because the branch the reviewers saw is not the branch that would land.
+#   4. Then gh merges the pull request, so branch protection and required checks still apply.
+# With FACTORY_DRY_RUN=1 it prints the git and gh commands and runs neither. Only this script
+# and factory/bin/pr push or merge.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/merge"
+require_job "$cmd" "${1:-}"
+job="$1"
+wt="$JOB_DIR/worktree"
+branch="$FACTORY_BRANCH_PREFIX/$job"
+base_branch="${FACTORY_BASE_BRANCH:-main}"
+
+status="$(job_get "$job" status)"
+[ "$status" = approved ] || die "$cmd" "job $job is '$status', only an approved job merges" "$JOB_DIR/job.json"
+
+if [ "$(job_get "$job" risk)" = high ]; then
+  job_set "$job" stage=merge status=needs-human
+  echo "$job is high risk, a person merges it. The draft pull request stays open."
+  exit 0
+fi
+
+job_set "$job" stage=merge status=running
+if [ "${FACTORY_DRY_RUN:-0}" = 1 ]; then
+  echo "dry run: git -C $wt fetch origin && git -C $wt merge --no-edit origin/$base_branch"
+else
+  git -C "$wt" fetch origin || { job_set "$job" status=failed; die "$cmd" "git could not fetch origin" "$wt"; }
+  git -C "$wt" merge --no-edit "origin/$base_branch" || { job_set "$job" status=failed; die "$cmd" "the base branch does not merge cleanly into $branch" "$wt"; }
+fi
+
+# The gate runs again on the synced branch. A failure leaves the pull request unmerged.
+if ! "$FACTORY_ROOT/factory/bin/gate" "$job" > /dev/null; then
+  job_set "$job" stage=merge status=failed
+  die "$cmd" "the gate failed on the synced branch, nothing was merged" "$JOB_DIR/gate.json"
+fi
+
+if [ "${FACTORY_DRY_RUN:-0}" = 1 ]; then
+  echo "dry run: git -C $wt push origin $branch"
+  echo "dry run: gh pr ready $branch && gh pr merge $branch --squash"
+else
+  command -v gh > /dev/null 2>&1 || { job_set "$job" status=failed; die "$cmd" "gh is not on PATH" "$PATH"; }
+  git -C "$wt" push origin "$branch" || { job_set "$job" status=failed; die "$cmd" "the push of the synced branch failed" "$wt"; }
+  if ! { gh pr ready "$branch" && gh pr merge "$branch" --squash; }; then
+    job_set "$job" status=failed
+    die "$cmd" "gh could not merge the pull request" "$branch"
+  fi
+fi
+job_set "$job" stage=merge status=merged
+echo "$job merged"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# factory/bin/pr <job>
-# Pushes factory/<job> and opens a draft pull request. Only this script does either: no model
-# stage holds gh or git push. With FACTORY_DRY_RUN=1 it prints the two commands and runs neither.
+# factory/bin/pr <job> [--comment]
+# Pushes factory/<job> and opens a draft pull request. Only this script and factory/bin/merge do
+# either: no model stage holds gh or git push. With --comment it posts approve.md on the pull
+# request instead. With FACTORY_DRY_RUN=1 it prints the commands and runs none of them.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
@@ -14,6 +15,17 @@ branch="$FACTORY_BRANCH_PREFIX/$job"
 [ -e "$wt/.git" ] || die "$cmd" "the job has no worktree, run the build stage first" "$wt"
 [ -f "$JOB_DIR/build.md" ] || die "$cmd" "the job has no build.md, run the build stage first" "$JOB_DIR/build.md"
 [ -z "$(git -C "$wt" status --porcelain)" ] || die "$cmd" "the worktree has uncommitted changes" "$wt"
+
+if [ "${2:-}" = --comment ]; then
+  # An ESCALATE from the approve stage becomes a comment on the pull request, for a person to act on.
+  [ -f "$JOB_DIR/approve.md" ] || die "$cmd" "the job has no approve.md to post" "$JOB_DIR/approve.md"
+  if [ "${FACTORY_DRY_RUN:-0}" = 1 ]; then
+    echo "dry run: gh pr comment $branch --body-file $JOB_DIR/approve.md"
+    exit 0
+  fi
+  gh pr comment "$branch" --body-file "$JOB_DIR/approve.md" || die "$cmd" "gh could not comment on the pull request" "$branch"
+  exit 0
+fi
 
 issue="$(job_get "$job" issue)"
 title="factory: $(sed -n 's/^title: *//p' "$JOB_DIR/issue.md" | head -1 | tr -d '"')"

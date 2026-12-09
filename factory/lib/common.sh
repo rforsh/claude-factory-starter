@@ -5,7 +5,13 @@ FACTORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FACTORY_JOBS_DIR="${FACTORY_JOBS_DIR:-$FACTORY_ROOT/factory/jobs}"
 FACTORY_ISSUES_DIR="${FACTORY_ISSUES_DIR:-$FACTORY_ROOT/examples/practice-repo/issues}"
 FACTORY_BRANCH_PREFIX="${FACTORY_BRANCH_PREFIX:-factory}"
-export FACTORY_ROOT FACTORY_JOBS_DIR FACTORY_ISSUES_DIR FACTORY_BRANCH_PREFIX
+# Resolve the python interpreter once and pass it down to child scripts. A version manager's shim
+# adds a fifth of a second to every start, and one job starts python dozens of times.
+if [ -z "${FACTORY_PY:-}" ]; then
+  FACTORY_PY="$(python3 -c 'import sys; print(sys.executable)' 2> /dev/null || true)"
+  [ -n "$FACTORY_PY" ] || FACTORY_PY=python3
+fi
+export FACTORY_ROOT FACTORY_JOBS_DIR FACTORY_ISSUES_DIR FACTORY_BRANCH_PREFIX FACTORY_PY
 
 # die <command> <message> <path>: every error names the command and the path it failed on.
 die() {
@@ -21,7 +27,7 @@ require_job() {
 }
 
 # job_get <job> <field>: read one field from job.json.
-job_get() { python3 "$FACTORY_ROOT/factory/lib/job.py" get "$1" "$2"; }
+job_get() { "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/job.py" get "$1" "$2"; }
 
 # job_set <job> key=value ...: write fields through the one writer that checks them.
-job_set() { python3 "$FACTORY_ROOT/factory/lib/job.py" set "$@"; }
+job_set() { "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/job.py" set "$@"; }

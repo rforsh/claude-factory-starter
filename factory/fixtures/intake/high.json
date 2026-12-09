@@ -1,0 +1,1 @@
+{"decision": "accept", "risk": "high", "surfaces": ["security"], "reason": "Canned dry-run rating: touches permissions."}

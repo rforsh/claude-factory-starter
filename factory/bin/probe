@@ -13,8 +13,8 @@ profile="${1:-}"
 file="$FACTORY_ROOT/stages/$profile.json"
 [ -f "$file" ] || die "$cmd" "no such profile '$profile'" "$file"
 
-python3 "$FACTORY_ROOT/factory/lib/profiles.py" "$FACTORY_ROOT" || die "$cmd" "a profile breaks a hard rule" "$file"
-python3 - "$file" <<'PY'
+"$FACTORY_PY" "$FACTORY_ROOT/factory/lib/profiles.py" "$FACTORY_ROOT" || die "$cmd" "a profile breaks a hard rule" "$file"
+"$FACTORY_PY" - "$file" <<'PY'
 import json, sys
 p = json.load(open(sys.argv[1]))
 print("profile  ", sys.argv[1])

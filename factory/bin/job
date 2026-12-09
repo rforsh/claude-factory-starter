@@ -14,13 +14,13 @@ case "$cmd" in
     for f in "$FACTORY_ISSUES_DIR/$issue"-*.md; do [ -f "$f" ] && src="$f" && break; done
     [ -n "$src" ] || die "factory/bin/job new" "no issue file for '$issue'" "$FACTORY_ISSUES_DIR/$issue-*.md"
     job="job-$issue"
-    python3 "$FACTORY_ROOT/factory/lib/job.py" new "$job" "$issue" local
+    "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/job.py" new "$job" "$issue" local
     cp "$src" "$FACTORY_JOBS_DIR/$job/issue.md"
     echo "$job"
     ;;
   show)
     require_job "factory/bin/job show" "${2:-}"
-    python3 "$FACTORY_ROOT/factory/lib/job.py" show "$2"
+    "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/job.py" show "$2"
     ;;
   set)
     require_job "factory/bin/job set" "${2:-}"

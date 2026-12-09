@@ -3,7 +3,8 @@
 # Takes one issue through the stages in order and prints one status line at the end:
 #   <job> <status> stage=<stage> round=<n>
 # The order lives here, in code, and no model decides it. Review rounds are bounded at two.
-# Exit 0 when the job reached a final status (ready, rejected or escalated), 1 when a stage failed.
+# The job ends approved, merged (only with FACTORY_AUTOMERGE=1), needs-human, rejected or
+# escalated. Exit 0 for each of those, 1 when a stage failed.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
@@ -52,4 +53,18 @@ done
 
 "$bin/pr" "$job" > /dev/null || { job_set "$job" status=failed; status_line; exit 1; }
 job_set "$job" stage=review status=ready
+
+# The approve stage makes the last call. APPROVE leaves the draft pull request approved. ESCALATE
+# stops the job for a person, and the reason goes on the pull request as a comment.
+step approve "$job"
+if [ "$(job_get "$job" status)" = needs-human ]; then
+  "$bin/pr" "$job" --comment > /dev/null || true
+  status_line
+  exit 0
+fi
+
+# Merging is a choice. The default leaves the draft pull request for a person.
+if [ "${FACTORY_AUTOMERGE:-0}" = 1 ]; then
+  "$bin/merge" "$job" > /dev/null || { status_line; exit 1; }
+fi
 status_line
