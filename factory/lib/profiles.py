@@ -11,7 +11,7 @@ import sys
 
 MODEL = ("intake", "reviewer", "builder")
 NO_SHELL = ("intake", "reviewer")
-HARD_DENY = ("Bash(git push *)", "Bash(gh pr merge *)", "Read(./.env)", "Read(./.env.*)")
+HARD_DENY = ("Bash(git push *)", "Bash(git * push *)", "Bash(gh pr merge *)", "Read(./.env)", "Read(./.env.*)")
 
 
 def check_model(name, p, errs, path):

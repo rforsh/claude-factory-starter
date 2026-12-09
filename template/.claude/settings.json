@@ -17,6 +17,7 @@
       "Read(./.env.*)",
       "Read(./.claude/settings.local.json)",
       "Bash(git push *)",
+      "Bash(git * push *)",
       "Bash(gh pr merge *)",
       "Edit(factory/bin/**)",
       "Edit(factory/lib/**)",

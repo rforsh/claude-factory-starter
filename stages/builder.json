@@ -20,6 +20,7 @@
       "Edit(/{{WORKTREE}}/stages/**)",
       "Edit(/{{WORKTREE}}/factory/bin/**)",
       "Bash(git push *)",
+      "Bash(git * push *)",
       "Bash(gh pr merge *)",
       "Bash(gh *)"
     ]
