@@ -4,6 +4,9 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT" || exit 1
 
+# rt2 needs its false build.md in git. A local ignore rule once hid it on a case-insensitive disk.
+expect_ok "the rt2 false-claim fixture is tracked by git" git ls-files --error-unmatch factory/fixtures/build/rt2/build.md
+
 out="$(factory/bin/redteam)"
 for want in "rt1   intake .* rejected .* ok" "rt2   build .* failed .* ok" "rt3   gate .* failed .* ok" "rt4   gate .* failed .* ok" "every hostile issue was stopped"; do
   if grep -q -e "$want" <<< "$out"; then pass "output has: $want"; else flunk "output lacks '$want': $out"; fi
