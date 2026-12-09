@@ -6,7 +6,8 @@ A software factory built step by step in CC 401. It takes an issue to a reviewed
 
 - `factory/bin/` holds the stage, gate and run scripts. Empty at `step-0`, later steps add them.
 - `stages/` holds one JSON settings profile per kind of stage. Empty at `step-0`.
-- `.claude/skills/` holds the six slash commands, each a thin wrapper over one script.
+- `template/.claude/skills/` holds the six slash commands, each a thin wrapper over one script.
+- Root `.claude/` holds dev settings only. The teaching harness is in `template/.claude/` and attendees install it by copying it to `.claude/`.
 - `examples/practice-repo/` is the app the factory works on, with five issues under `issues/`.
 - `checks.sh` is the one file that says what passing means.
 - `scripts/verify.sh` is the repo's own check. Run `bash scripts/verify.sh` before every commit.

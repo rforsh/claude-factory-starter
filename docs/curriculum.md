@@ -28,7 +28,7 @@ Step numbers match the 401 page. Part 1 step 1 is a demo and a labelling lab, so
 
 | 401 step | Title | Builds on | From | Tag | The tag adds |
 |---|---|---|---|---|---|
-| 0 | Starter prompt in an empty repo | harness | 301 Part 2, steps 3 and 4 | `step-0` | `CLAUDE.md`, `.claude/settings.json`, empty `factory/` and `stages/`, `checks.sh`, `scripts/verify.sh`, the practice repo and its five issues |
+| 0 | Starter prompt in an empty repo | harness | 301 Part 2, steps 3 and 4 | `step-0` | `CLAUDE.md`, the harness in `template/.claude/` (installed as `.claude/`), empty `factory/` and `stages/`, `checks.sh`, `scripts/verify.sh`, the practice repo and its five issues |
 | 1.1 | Directing a fleet, a factory draining a queue | worktrees | 201 Part 2, step 2 | none, start from `step-0` | nothing; the lab labels five practice issues `factory` |
 | 1.2 | `/factory-intake` and an intake stage with no shell | skills | 301 Part 2, step 7 | `step-1.2` | `/factory-intake`, `factory/bin/stage` for intake, `stages/intake.json`, the five issues labelled |
 | 1.3 | The Bash sandbox in brief, then a profile for each kind of stage | harness | 301 Part 2, step 4 | `step-1.3` | `stages/builder.json` and `stages/reviewer.json`, and a probe for each profile |

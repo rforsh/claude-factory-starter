@@ -47,7 +47,11 @@ claude -p --bare --setting-sources user --settings stages/<profile>.json \
 
 `--bare` stops a branch's hooks, skills and MCP servers from loading into the stage. `--setting-sources user` stops the branch's own `.claude/settings.json` from loading, so a hostile issue that edits that file changes nothing for the next stage. Each profile sets `allowUnsandboxedCommands: false`. Intake also passes `--tools "Read,Grep,Glob,Write"` and reads the issue as quoted data from `factory/jobs/<job>/issue.md`, never from the prompt.
 
-The orchestrator is the interactive Claude Code session the attendee types slash commands into. Its profile is the repo's `.claude/settings.json`. It allows `Bash(factory/bin/run *)` and `Bash(factory/bin/stage *)`, lists both in `excludedCommands` so each stage applies its own profile, and denies `Edit(factory/bin/**)` and `Edit(stages/**)` with `denyWrite` on both, because an excluded script the orchestrator could rewrite would run outside the sandbox.
+The orchestrator is the interactive Claude Code session the attendee types slash commands into. Its profile is the attendee harness, which lives at `template/.claude/settings.json` and is installed as `.claude/settings.json` in the attendee's repo. The root settings of this repo stay minimal (they only deny reading `.env` files), so the board and dev sessions are not sandboxed by the teaching harness. The profile allows `Bash(factory/bin/run *)` and `Bash(factory/bin/stage *)`, lists both in `excludedCommands` so each stage applies its own profile, and denies `Edit(factory/bin/**)` and `Edit(stages/**)` with `denyWrite` on both, because an excluded script the orchestrator could rewrite would run outside the sandbox.
+
+## Where the harness lives
+
+The attendee harness sits in `template/.claude/` because it is the one folder attendees copy, it keeps teaching rules out of the cwd settings of the repo we develop in, and verify and the step-0 tag use the same path. Install is a copy, `mkdir -p .claude && cp -R template/.claude/. .claude/`, and the installed `.claude/` is not listed in `scripts/step0-files.txt`.
 
 ## Where state lives
 
@@ -57,7 +61,7 @@ Each job has one folder, `factory/jobs/<job>/`, which git ignores. It holds the 
 
 The queue is the set of issues labelled `factory`. Local issue files under `examples/practice-repo/issues/` are the default source, with the label in each file's front matter. GitHub issues are the optional second source, read and labelled through `gh` by the scripts.
 
-`checks.sh` at the repo root is the one file that says what passing means. The gate runs the main checkout's copy inside the job worktree, so nothing a job commits can alter the test that grades it. `stages/protected-paths.txt` lists the files no job may change, one glob per line, starting with `checks.sh`, `stages/**`, `factory/bin/**` and `.claude/settings.json`.
+`checks.sh` at the repo root is the one file that says what passing means. The gate runs the main checkout's copy inside the job worktree, so nothing a job commits can alter the test that grades it. `stages/protected-paths.txt` lists the files no job may change, one glob per line, starting with `checks.sh`, `stages/**`, `factory/bin/**`, `template/.claude/settings.json` and `.claude/settings.json`.
 
 ## Rules C1 to C3 keep
 
