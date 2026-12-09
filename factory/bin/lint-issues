@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# factory/bin/lint-issues [folder]
+# Checks that every issue in the folder is written so intake can rate its risk. The folder defaults
+# to the practice repo's issues. Exit 1 and name the file for each problem.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+folder="${1:-$FACTORY_ISSUES_DIR}"
+python3 "$FACTORY_ROOT/factory/lib/issues.py" "$folder" || die "factory/bin/lint-issues" "an issue is not ready for the factory" "$folder" 1
+echo "issues ok: $folder"
