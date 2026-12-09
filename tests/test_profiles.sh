@@ -13,7 +13,7 @@ expect_err "probe with an unknown profile names the file" "no such profile.*Chec
 
 # Break one rule at a time in a scratch copy and watch the check fail.
 scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch" "$FACTORY_JOBS_DIR"' EXIT
+trap 'rm -rf "$scratch"; cleanup_all' EXIT
 mutate() { # mutate <profile> <python statement that edits p>
   rm -rf "$scratch/stages"
   cp -R stages "$scratch/stages"

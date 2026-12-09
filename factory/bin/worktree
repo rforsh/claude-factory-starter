@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# factory/bin/worktree <job>
+# Cuts the job's own worktree at factory/jobs/<job>/worktree on a new branch factory/<job>.
+# Safe to run twice. Prints the worktree path.
+# FACTORY_BASE names the commit to branch from and defaults to HEAD.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/worktree"
+require_job "$cmd" "${1:-}"
+job="$1"
+wt="$JOB_DIR/worktree"
+branch="$FACTORY_BRANCH_PREFIX/$job"
+
+# Several jobs may start at once and git locks the repo while it adds a worktree, so take a
+# lock folder first. The wait is bounded at about 30 seconds.
+lock="$FACTORY_JOBS_DIR/.worktree.lock"
+tries=0
+until mkdir "$lock" 2>/dev/null; do
+  tries=$((tries + 1))
+  [ "$tries" -le 300 ] || die "$cmd" "gave up waiting for another job to finish cutting a worktree" "$lock"
+  sleep 0.1
+done
+trap 'rmdir "$lock"' EXIT
+
+if [ ! -e "$wt/.git" ]; then
+  git -C "$FACTORY_ROOT" worktree add -q -b "$branch" "$wt" "${FACTORY_BASE:-HEAD}" ||
+    die "$cmd" "git could not add the worktree on branch $branch" "$wt"
+  # Files the stages exchange sit in the worktree but never reach a commit.
+  exclude="$(git -C "$wt" rev-parse --git-path info/exclude)"
+  case "$exclude" in /*) ;; *) exclude="$wt/$exclude" ;; esac
+  mkdir -p "$(dirname "$exclude")"
+  printf '%s\n' BUILD.md SPEC.md 'REVIEW-*.md' >> "$exclude"
+fi
+job_set "$job" "branch=$branch"
+echo "$wt"

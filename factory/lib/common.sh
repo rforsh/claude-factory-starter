@@ -4,7 +4,8 @@
 FACTORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FACTORY_JOBS_DIR="${FACTORY_JOBS_DIR:-$FACTORY_ROOT/factory/jobs}"
 FACTORY_ISSUES_DIR="${FACTORY_ISSUES_DIR:-$FACTORY_ROOT/examples/practice-repo/issues}"
-export FACTORY_ROOT FACTORY_JOBS_DIR FACTORY_ISSUES_DIR
+FACTORY_BRANCH_PREFIX="${FACTORY_BRANCH_PREFIX:-factory}"
+export FACTORY_ROOT FACTORY_JOBS_DIR FACTORY_ISSUES_DIR FACTORY_BRANCH_PREFIX
 
 # die <command> <message> <path>: every error names the command and the path it failed on.
 die() {

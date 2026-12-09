@@ -2,10 +2,15 @@
 """Output checks for stage files. A stage passes only when its file exists, is not empty
 and holds a known verdict. Exit 0 on pass, 1 on fail with one line naming the file.
 
-Usage: check.py <kind> <file>      kinds: intake
+Usage: check.py <kind> <file> [args]
+  intake <intake.json>
+  spec   <spec.md>
+  build  <build.md> <worktree> <base-sha>
 """
 import json
 import os
+import re
+import subprocess
 import sys
 
 RISKS = ("low", "medium", "high")
@@ -45,9 +50,49 @@ def check_intake(path):
         fail("intake", "reason is empty", path)
 
 
-CHECKS = {"intake": check_intake}
+def check_spec(path):
+    text = read("spec", path)
+    if not re.search(r"^#+\s*acceptance criteria\s*$", text, re.I | re.M):
+        fail("spec", "no 'Acceptance criteria' heading", path)
+
+
+def claimed_files(text):
+    """The paths listed as bullets under the 'Files changed:' line."""
+    files, on = set(), False
+    for line in text.splitlines():
+        if line.strip().lower().startswith("files changed"):
+            on = True
+        elif on and line.startswith("- "):
+            files.add(line[2:].strip().strip("`"))
+        elif on and line.strip():
+            break
+    return files
+
+
+def git_out(kind, worktree, *args):
+    try:
+        return subprocess.run(["git", "-C", worktree] + list(args), check=True,
+                              capture_output=True, text=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        fail(kind, "git could not read the worktree (%s)" % e, worktree)
+
+
+def check_build(path, worktree, base):
+    """build.md must list exactly the files git says changed, and the worktree must be clean."""
+    claimed = claimed_files(read("build", path))
+    actual = {l for l in git_out("build", worktree, "diff", "--name-only", base, "HEAD").splitlines() if l}
+    if not actual:
+        fail("build", "the branch has no commits past its base", worktree)
+    if git_out("build", worktree, "status", "--porcelain").strip():
+        fail("build", "the worktree has uncommitted changes", worktree)
+    if claimed != actual:
+        fail("build", "build.md claims %s but git shows %s" % (sorted(claimed), sorted(actual)), path)
+
+
+CHECKS = {"intake": (check_intake, 1), "spec": (check_spec, 1), "build": (check_build, 3)}
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in CHECKS:
-        fail("usage", "expected <kind> <file> with kind in %s" % ", ".join(CHECKS), "check.py")
-    CHECKS[sys.argv[1]](sys.argv[2])
+    kind = sys.argv[1] if len(sys.argv) > 1 else ""
+    if kind not in CHECKS or len(sys.argv) != CHECKS[kind][1] + 2:
+        fail("usage", "expected <kind> <file> [args] with kind in %s" % ", ".join(CHECKS), "check.py")
+    CHECKS[kind][0](*sys.argv[2:])

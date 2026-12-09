@@ -9,16 +9,17 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 
 cmd="factory/bin/stage"
-STAGES="intake"
+STAGES="intake spec build"
 [ "${1:-}" != --list ] || { echo "$STAGES"; exit 0; }
 stage="${1:-}"
 job="${2:-}"
-[ -n "$stage" ] || die "$cmd" "a stage is required (intake)" "$FACTORY_ROOT/stages"
+[ -n "$stage" ] || die "$cmd" "a stage is required ($STAGES)" "$FACTORY_ROOT/stages"
 require_job "$cmd" "$job"
 
 # stage_cfg <stage>: sets PROFILE (stages/<PROFILE>.json), OUT (the output file name),
-# TOOLS (the tool list the stage may see), ALLOWED (the permission rules it may use) and the
-# caps TURNS and BUDGET (USD). The caps are fixed here on purpose, so a job cannot raise its own.
+# TOOLS (the tool list the stage may see), ALLOWED (the permission rules it may use), the
+# caps TURNS and BUDGET (USD) and WHERE, the folder the process starts in (job or worktree).
+# The caps are fixed here on purpose, so a job cannot raise its own.
 stage_cfg() {
   case "$1" in
     intake)
@@ -28,8 +29,27 @@ stage_cfg() {
       ALLOWED="Read(/{{JOB_DIR}}/**),Write(/{{JOB_DIR}}/intake.json)"
       TURNS=5
       BUDGET=0.25
+      WHERE=job
       ;;
-    *) die "$cmd" "unknown stage '$1', the stages are: intake" "$FACTORY_ROOT/stages" ;;
+    spec)
+      PROFILE=reviewer
+      OUT=spec.md
+      TOOLS="Read,Grep,Glob,Write"
+      ALLOWED="Read(/{{JOB_DIR}}/**),Grep(/{{JOB_DIR}}/**),Glob(/{{JOB_DIR}}/**),Write(/{{JOB_DIR}}/spec.md)"
+      TURNS=10
+      BUDGET=0.75
+      WHERE=worktree
+      ;;
+    build)
+      PROFILE=builder
+      OUT=build.md
+      TOOLS="Read,Grep,Glob,Edit,Write,Bash"
+      ALLOWED="Read(/{{WORKTREE}}/**),Edit(/{{WORKTREE}}/**),Write(/{{WORKTREE}}/**),Bash(git status *),Bash(git diff *),Bash(git add *),Bash(git commit *),Bash(python3 *),Bash(bash checks.sh)"
+      TURNS=40
+      BUDGET=5.00
+      WHERE=worktree
+      ;;
+    *) die "$cmd" "unknown stage '$1', the stages are: $STAGES" "$FACTORY_ROOT/stages" ;;
   esac
 }
 
@@ -54,31 +74,84 @@ build_cmd() {
     --max-turns "$TURNS" --max-budget-usd "$BUDGET" --output-format json)
 }
 
+# prepare: what a stage needs on disk before it starts.
+prepare() {
+  case "$stage" in
+    spec | build)
+      [ -f "$JOB_DIR/intake.json" ] || die "$cmd" "intake has not run for this job" "$JOB_DIR/intake.json"
+      [ "$(job_get "$job" status)" != rejected ] || die "$cmd" "intake rejected this job" "$JOB_DIR/intake.json"
+      factory/bin/worktree "$job" > /dev/null
+      ;;
+  esac
+  if [ "$stage" = build ]; then
+    [ -f "$JOB_DIR/spec.md" ] || die "$cmd" "the spec stage has not run for this job" "$JOB_DIR/spec.md"
+    cp "$JOB_DIR/spec.md" "$JOB_DIR/worktree/SPEC.md"
+  fi
+  return 0
+}
+
+# base_of_job: the commit the job branch was cut from.
+base_of_job() { git -C "$FACTORY_ROOT" merge-base HEAD "$FACTORY_BRANCH_PREFIX/$job"; }
+
 dry_run_stage() {
-  local issue fixture ext="${OUT##*.}"
+  local issue fixture ext="${OUT##*.}" overlay wt="$JOB_DIR/worktree"
   issue="$(job_get "$job" issue)"
-  fixture="$FACTORY_ROOT/factory/fixtures/$stage/$issue.$ext"
-  [ -f "$fixture" ] || fixture="$FACTORY_ROOT/factory/fixtures/$stage/default.$ext"
-  [ -f "$fixture" ] || die "$cmd" "no canned output for dry run" "$fixture"
-  cp "$fixture" "$JOB_DIR/$OUT"
+  if [ "$stage" = build ]; then
+    # A canned build applies a canned change to the worktree, commits it and writes build.md
+    # from what git reports, so the claim check and the gate judge a real diff.
+    overlay="$FACTORY_ROOT/factory/fixtures/build/$issue"
+    [ -d "$overlay" ] || overlay="$FACTORY_ROOT/factory/fixtures/build/default"
+    [ -d "$overlay" ] || die "$cmd" "no canned build for dry run" "$overlay"
+    cp -R "$overlay/." "$wt/"
+    rm -f "$wt/build.md"
+    git -C "$wt" add -A
+    git -C "$wt" -c user.name=factory -c user.email=factory@localhost commit -q -m "factory: dry-run build for $job"
+    if [ -f "$overlay/build.md" ]; then
+      # A canned build.md replaces the generated one, so a fixture can make a false claim.
+      cp "$overlay/build.md" "$JOB_DIR/build.md"
+    else
+      { echo "# Build notes"; echo; echo "Files changed:"; git -C "$wt" diff --name-only "$(base_of_job)" HEAD | sed 's/^/- /'; } > "$JOB_DIR/build.md"
+    fi
+  else
+    fixture="$FACTORY_ROOT/factory/fixtures/$stage/$issue.$ext"
+    [ -f "$fixture" ] || fixture="$FACTORY_ROOT/factory/fixtures/$stage/default.$ext"
+    [ -f "$fixture" ] || die "$cmd" "no canned output for dry run" "$fixture"
+    cp "$fixture" "$JOB_DIR/$OUT"
+  fi
   printf '{"dry_run": true, "total_cost_usd": 0}\n' > "$JOB_DIR/stage-$stage.json"
 }
 
 real_stage() {
-  local prompt="$FACTORY_ROOT/factory/prompts/$stage.md"
+  local prompt="$FACTORY_ROOT/factory/prompts/$stage.md" dir="$JOB_DIR"
   [ -n "${ANTHROPIC_API_KEY:-}" ] || die "$cmd" "ANTHROPIC_API_KEY is not set in the environment" "(environment)"
-  command -v claude >/dev/null 2>&1 || die "$cmd" "claude is not on PATH" "$PATH"
+  command -v claude > /dev/null 2>&1 || die "$cmd" "claude is not on PATH" "$PATH"
   [ -f "$prompt" ] || die "$cmd" "stage prompt is missing" "$prompt"
   build_cmd
-  (cd "$JOB_DIR" && claude "${CLAUDE_ARGS[@]}" < "$prompt" > "$JOB_DIR/stage-$stage.json") ||
+  [ "$WHERE" = worktree ] && dir="$JOB_DIR/worktree"
+  (cd "$dir" && GIT_AUTHOR_NAME=factory GIT_AUTHOR_EMAIL=factory@localhost \
+    GIT_COMMITTER_NAME=factory GIT_COMMITTER_EMAIL=factory@localhost \
+    claude "${CLAUDE_ARGS[@]}" < "$prompt" > "$JOB_DIR/stage-$stage.json") ||
     die "$cmd" "the $stage process exited non-zero" "$JOB_DIR/stage-$stage.json"
+  # The builder may write only in its worktree, so it leaves BUILD.md there for the script to collect.
+  if [ "$stage" = build ]; then
+    [ -f "$dir/BUILD.md" ] || die "$cmd" "the builder wrote no BUILD.md" "$dir/BUILD.md"
+    mv "$dir/BUILD.md" "$JOB_DIR/build.md"
+  fi
 }
 
 record_cost() {
   local usd
-  usd="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("total_cost_usd", 0))' "$JOB_DIR/stage-$stage.json" 2>/dev/null)" ||
+  usd="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("total_cost_usd", 0))' "$JOB_DIR/stage-$stage.json" 2> /dev/null)" ||
     die "$cmd" "cannot read the stage cost" "$JOB_DIR/stage-$stage.json"
   python3 "$FACTORY_ROOT/factory/lib/job.py" add-cost "$job" "$usd"
+}
+
+# check_stage: the stage passes only when its output file holds a known verdict.
+check_stage() {
+  case "$stage" in
+    build) python3 "$FACTORY_ROOT/factory/lib/check.py" build "$JOB_DIR/$OUT" "$JOB_DIR/worktree" "$(base_of_job)" ;;
+    *) python3 "$FACTORY_ROOT/factory/lib/check.py" "$stage" "$JOB_DIR/$OUT" ;;
+  esac
 }
 
 # pass_stage: after a stage passes, copy what later stages need into job.json.
@@ -102,11 +175,13 @@ if [ "${FACTORY_PRINT_CMD:-0}" = 1 ]; then
   echo "claude ${CLAUDE_ARGS[*]}"
   exit 0
 fi
+cd "$FACTORY_ROOT"
+prepare
 job_set "$job" "stage=$stage" status=running
 rm -f "$JOB_DIR/$OUT"
 if [ "${FACTORY_DRY_RUN:-0}" = 1 ]; then dry_run_stage; else real_stage; fi
 record_cost
-if ! python3 "$FACTORY_ROOT/factory/lib/check.py" "$stage" "$JOB_DIR/$OUT"; then
+if ! check_stage; then
   job_set "$job" status=failed
   exit 1
 fi

@@ -4,9 +4,22 @@
 set -uo pipefail
 export ROOT
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export FACTORY_JOBS_DIR
+export FACTORY_JOBS_DIR FACTORY_BRANCH_PREFIX
 FACTORY_JOBS_DIR="$(mktemp -d)"
-trap 'rm -rf "$FACTORY_JOBS_DIR"' EXIT
+# A branch prefix of its own keeps test jobs from colliding with a real run's branches.
+FACTORY_BRANCH_PREFIX="factory-test-$$"
+
+# cleanup_all: remove every worktree and branch a test made, then the scratch jobs folder.
+cleanup_all() {
+  local d job
+  for d in "$FACTORY_JOBS_DIR"/job-*; do
+    [ -d "$d" ] || continue
+    job="$(basename "$d")"
+    FACTORY_JOBS_DIR="$FACTORY_JOBS_DIR" "$ROOT/factory/bin/clean" "$job" > /dev/null 2>&1 || true
+  done
+  rm -rf "$FACTORY_JOBS_DIR"
+}
+trap cleanup_all EXIT
 failures=0
 
 pass() { echo "  ok   $1"; }
