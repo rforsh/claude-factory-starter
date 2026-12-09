@@ -22,8 +22,8 @@ import time
 FIELDS = ["id", "issue", "source", "stage", "status", "risk", "surfaces", "reviewers",
           "round", "branch", "pr", "cost_usd", "created_at", "updated_at"]
 LOCKED = ("id", "created_at")
-STATUSES = ("queued", "running", "rejected", "failed", "escalated", "ready",
-            "approved", "needs-human", "merged")
+STATUSES = ("queued", "running", "rejected", "failed", "changes-requested", "escalated",
+            "ready", "approved", "needs-human", "merged")
 STAGES = ("intake", "spec", "build", "gate", "review", "approve", "merge", "done")
 
 

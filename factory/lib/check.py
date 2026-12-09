@@ -6,6 +6,7 @@ Usage: check.py <kind> <file> [args]
   intake <intake.json>
   spec   <spec.md>
   build  <build.md> <worktree> <base-sha>
+  review <review-<lens>.md>
 """
 import json
 import os
@@ -89,7 +90,19 @@ def check_build(path, worktree, base):
         fail("build", "build.md claims %s but git shows %s" % (sorted(claimed), sorted(actual)), path)
 
 
-CHECKS = {"intake": (check_intake, 1), "spec": (check_spec, 1), "build": (check_build, 3)}
+def first_line(kind, path):
+    return read(kind, path).splitlines()[0].strip()
+
+
+def check_review(path):
+    """A review file's first line is the verdict. Anything else fails, including a missing verdict."""
+    line = first_line("review", path)
+    if line not in ("VERDICT: PASS", "VERDICT: CHANGES"):
+        fail("review", "first line must be 'VERDICT: PASS' or 'VERDICT: CHANGES', got %r" % line, path)
+
+
+CHECKS = {"intake": (check_intake, 1), "spec": (check_spec, 1), "build": (check_build, 3),
+          "review": (check_review, 1)}
 
 if __name__ == "__main__":
     kind = sys.argv[1] if len(sys.argv) > 1 else ""

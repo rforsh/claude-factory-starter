@@ -6,6 +6,7 @@ cd "$ROOT" || exit 1
 export FACTORY_DRY_RUN=1
 
 job="$(factory/bin/job new 001)"
+factory/bin/stage intake "$job" > /dev/null
 stages="$(factory/bin/stage --list)"
 [ -n "$stages" ] || flunk "stage --list printed no stages"
 for stage in $stages; do

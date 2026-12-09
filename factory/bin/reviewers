@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# factory/bin/reviewers <job>
+# Reads risk and surfaces from the job's intake.json, looks them up in stages/routing.json and
+# prints one "<lens>:<model>" line per reviewer. Records the list in job.json.
+# A value the table does not hold exits non-zero and prints the valid keys.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/reviewers"
+require_job "$cmd" "${1:-}"
+job="$1"
+[ -f "$JOB_DIR/intake.json" ] || die "$cmd" "intake has not run for this job" "$JOB_DIR/intake.json"
+list="$(python3 "$FACTORY_ROOT/factory/lib/routing.py" "$FACTORY_ROOT/stages/routing.json" "$JOB_DIR/intake.json")" ||
+  die "$cmd" "the routing table could not place this job" "$FACTORY_ROOT/stages/routing.json"
+job_set "$job" "reviewers=$(printf '%s\n' "$list" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')"
+printf '%s\n' "$list"

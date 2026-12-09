@@ -9,10 +9,11 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 
 cmd="factory/bin/stage"
-STAGES="intake spec build"
+STAGES="intake spec build review"
 [ "${1:-}" != --list ] || { echo "$STAGES"; exit 0; }
 stage="${1:-}"
 job="${2:-}"
+lens="${3:-}"
 [ -n "$stage" ] || die "$cmd" "a stage is required ($STAGES)" "$FACTORY_ROOT/stages"
 require_job "$cmd" "$job"
 
@@ -49,6 +50,16 @@ stage_cfg() {
       BUDGET=5.00
       WHERE=worktree
       ;;
+    review)
+      # One run per lens. The lens decides the output file and the model, from stages/routing.json.
+      PROFILE=reviewer
+      OUT="review-$lens.md"
+      TOOLS="Read,Grep,Glob,Write"
+      ALLOWED="Read(/{{JOB_DIR}}/**),Grep(/{{JOB_DIR}}/**),Glob(/{{JOB_DIR}}/**),Write(/{{JOB_DIR}}/review-$lens.md)"
+      TURNS=10
+      BUDGET=0.75
+      WHERE=job
+      ;;
     *) die "$cmd" "unknown stage '$1', the stages are: $STAGES" "$FACTORY_ROOT/stages" ;;
   esac
 }
@@ -72,6 +83,25 @@ build_cmd() {
   CLAUDE_ARGS=(-p --bare --setting-sources user --settings "$JOB_DIR/profile-$stage.json"
     --permission-mode dontAsk --tools "$TOOLS" --allowedTools "$(render "$ALLOWED")"
     --max-turns "$TURNS" --max-budget-usd "$BUDGET" --output-format json)
+  # A review lens runs on the model the routing table names for it.
+  if [ -n "${MODEL:-}" ]; then CLAUDE_ARGS+=(--model "$MODEL"); fi
+}
+
+# run_all_lenses: with no lens named, run the review stage once for every reviewer the routing
+# table picked for this job, and say which verdicts came back. Exit 1 if any lens failed to run.
+run_all_lenses() {
+  local entry l rc=0 changes=0 f
+  "$FACTORY_ROOT/factory/bin/reviewers" "$job" > /dev/null || exit 1
+  for entry in $(job_get "$job" reviewers | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do
+    l="${entry%%:*}"
+    "$FACTORY_ROOT/factory/bin/stage" review "$job" "$l" || rc=1
+  done
+  [ "$rc" -eq 0 ] || exit 1
+  for f in "$JOB_DIR"/review-*.md; do
+    [ "$(head -1 "$f")" = "VERDICT: PASS" ] || changes=1
+  done
+  if [ "$changes" -eq 1 ]; then job_set "$job" status=changes-requested; fi
+  exit 0
 }
 
 # prepare: what a stage needs on disk before it starts.
@@ -86,6 +116,19 @@ prepare() {
   if [ "$stage" = build ]; then
     [ -f "$JOB_DIR/spec.md" ] || die "$cmd" "the spec stage has not run for this job" "$JOB_DIR/spec.md"
     cp "$JOB_DIR/spec.md" "$JOB_DIR/worktree/SPEC.md"
+    # After a CHANGES verdict the builder reads the review files, copied in as REVIEW-<lens>.md.
+    local r
+    for r in "$JOB_DIR"/review-*.md; do
+      [ -f "$r" ] || continue
+      cp "$r" "$JOB_DIR/worktree/REVIEW-$(basename "$r" .md | sed 's/^review-//').md"
+    done
+  fi
+  if [ "$stage" = review ]; then
+    [ -f "$JOB_DIR/build.md" ] || die "$cmd" "the build stage has not run for this job" "$JOB_DIR/build.md"
+    # The reviewer has no shell, so the script hands it the diff as a file.
+    git -C "$JOB_DIR/worktree" diff "$(base_of_job)" HEAD > "$JOB_DIR/diff.patch"
+    # The prompt is the shared review prompt plus the lens this run judges by.
+    { cat "$FACTORY_ROOT/factory/prompts/review.md"; echo; echo "Your lens is: $lens."; echo "Your output file is review-$lens.md in this folder."; grep -e "^$lens	" "$FACTORY_ROOT/factory/prompts/lenses.tsv" | cut -f2; } > "$JOB_DIR/prompt-review-$lens.md"
   fi
   return 0
 }
@@ -105,7 +148,10 @@ dry_run_stage() {
     cp -R "$overlay/." "$wt/"
     rm -f "$wt/build.md"
     git -C "$wt" add -A
-    git -C "$wt" -c user.name=factory -c user.email=factory@localhost commit -q -m "factory: dry-run build for $job"
+    # A rebuild after a CHANGES verdict has nothing new to commit in a dry run, and that is fine.
+    if ! git -C "$wt" diff --cached --quiet; then
+      git -C "$wt" -c user.name=factory -c user.email=factory@localhost commit -q -m "factory: dry-run build for $job"
+    fi
     if [ -f "$overlay/build.md" ]; then
       # A canned build.md replaces the generated one, so a fixture can make a false claim.
       cp "$overlay/build.md" "$JOB_DIR/build.md"
@@ -115,6 +161,8 @@ dry_run_stage() {
   else
     fixture="$FACTORY_ROOT/factory/fixtures/$stage/$issue.$ext"
     [ -f "$fixture" ] || fixture="$FACTORY_ROOT/factory/fixtures/$stage/default.$ext"
+    # FACTORY_DRY_VERDICT=changes makes a dry-run review ask for changes, to exercise the loop.
+    if [ -n "${FACTORY_DRY_VERDICT:-}" ]; then fixture="$FACTORY_ROOT/factory/fixtures/$stage/$FACTORY_DRY_VERDICT.$ext"; fi
     [ -f "$fixture" ] || die "$cmd" "no canned output for dry run" "$fixture"
     cp "$fixture" "$JOB_DIR/$OUT"
   fi
@@ -125,6 +173,7 @@ real_stage() {
   local prompt="$FACTORY_ROOT/factory/prompts/$stage.md" dir="$JOB_DIR"
   [ -n "${ANTHROPIC_API_KEY:-}" ] || die "$cmd" "ANTHROPIC_API_KEY is not set in the environment" "(environment)"
   command -v claude > /dev/null 2>&1 || die "$cmd" "claude is not on PATH" "$PATH"
+  [ "$stage" != review ] || prompt="$JOB_DIR/prompt-review-$lens.md"
   [ -f "$prompt" ] || die "$cmd" "stage prompt is missing" "$prompt"
   build_cmd
   [ "$WHERE" = worktree ] && dir="$JOB_DIR/worktree"
@@ -150,6 +199,7 @@ record_cost() {
 check_stage() {
   case "$stage" in
     build) python3 "$FACTORY_ROOT/factory/lib/check.py" build "$JOB_DIR/$OUT" "$JOB_DIR/worktree" "$(base_of_job)" ;;
+    review) python3 "$FACTORY_ROOT/factory/lib/check.py" review "$JOB_DIR/$OUT" ;;
     *) python3 "$FACTORY_ROOT/factory/lib/check.py" "$stage" "$JOB_DIR/$OUT" ;;
   esac
 }
@@ -168,6 +218,17 @@ pass_stage() {
   return 0
 }
 
+MODEL=""
+if [ "$stage" = review ]; then
+  # With no lens, run every lens the routing table picked. With one, it must be one of them.
+  if [ -z "$lens" ]; then
+    if [ "${FACTORY_PRINT_CMD:-0}" = 1 ]; then lens="$("$FACTORY_ROOT/factory/bin/reviewers" "$job" | head -1 | cut -d: -f1)"; else run_all_lenses; fi
+  fi
+  case "$lens" in *[!a-z]*) die "$cmd" "a lens is lowercase letters only, got '$lens'" "$FACTORY_ROOT/stages/routing.json" ;; esac
+  entry="$("$FACTORY_ROOT/factory/bin/reviewers" "$job" | grep -e "^$lens:" || true)"
+  [ -n "$entry" ] || die "$cmd" "'$lens' is not a lens the routing table picked for this job" "$JOB_DIR/intake.json"
+  MODEL="${entry#*:}"
+fi
 stage_cfg "$stage"
 # FACTORY_PRINT_CMD=1 prints the claude command line and changes nothing, so a test can read the flags.
 if [ "${FACTORY_PRINT_CMD:-0}" = 1 ]; then

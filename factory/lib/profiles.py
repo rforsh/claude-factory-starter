@@ -47,6 +47,20 @@ def check_gate(p, errs, path):
         errs.append("%s: filesystem.allowWrite missing" % path)
 
 
+def check_routing(p, errs, path):
+    risks = ("low", "medium", "high")
+    surfaces = ("security", "filesystem", "network", "ui", "docs", "tests")
+    code, surf = p.get("code"), p.get("surfaces")
+    if not isinstance(code, dict) or sorted(code) != sorted(risks):
+        errs.append("%s: 'code' must name a model for each of %s" % (path, ", ".join(risks)))
+    if not isinstance(surf, dict) or sorted(surf) != sorted(surfaces):
+        errs.append("%s: 'surfaces' must name a model for each of %s" % (path, ", ".join(surfaces)))
+    for group in (code, surf):
+        for key, model in (group or {}).items():
+            if model not in ("haiku", "sonnet", "opus"):
+                errs.append("%s: %s routes to %r, which is not haiku, sonnet or opus" % (path, key, model))
+
+
 def main(root):
     errs = []
     for path in sorted(glob.glob(os.path.join(root, "stages", "*.json"))):
@@ -61,6 +75,8 @@ def main(root):
             check_model(name, p, errs, path)
         elif name == "gate-srt":
             check_gate(p, errs, path)
+        elif name == "routing":
+            check_routing(p, errs, path)
     for e in errs:
         sys.stderr.write("profiles.py: FAIL %s\n" % e)
     sys.exit(1 if errs else 0)
