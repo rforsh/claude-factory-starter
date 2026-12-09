@@ -1,5 +1,137 @@
 #!/usr/bin/env bash
 # Board verify command. Grows with each workshop step.
+# Checks, in order: step-0 files, shell lint, stage profiles, skill frontmatter,
+# settings and secrets rules, no third-party names, the repo's tests, and the
+# dry-run factory (skipped until factory/bin/run exists).
 set -euo pipefail
-test -f README.md || { echo "verify: README.md missing" >&2; exit 1; }
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+fail=0
+
+bad() { echo "verify: FAIL $*" >&2; fail=1; }
+ok() { echo "verify: ok   $*"; }
+
+# 1. Every file the step-0 tree lists exists.
+check_files() {
+  local list="scripts/step0-files.txt" f missing=0
+  [ -f "$list" ] || { bad "file list missing at $list"; return; }
+  while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    [ -e "$f" ] || { bad "missing file $f (listed in $list)"; missing=1; }
+  done < "$list"
+  [ "$missing" -eq 0 ] && ok "step-0 files present"
+  return 0
+}
+
+# 2. Shell scripts lint clean. Falls back to a syntax check when shellcheck is absent.
+check_shell() {
+  local files=() f
+  while IFS= read -r f; do files+=("$f"); done < <(
+    find scripts .claude/hooks factory/bin -type f \( -name '*.sh' -o -path 'factory/bin/*' \) 2>/dev/null
+    echo checks.sh
+  )
+  if command -v shellcheck >/dev/null 2>&1; then
+    if shellcheck "${files[@]}"; then ok "shellcheck ${#files[@]} files"; else bad "shellcheck reported issues"; fi
+  else
+    echo "verify: warn shellcheck not installed, running bash -n only" >&2
+    for f in "${files[@]}"; do bash -n "$f" || bad "syntax error in $f"; done
+    ok "bash -n ${#files[@]} files"
+  fi
+}
+
+# 3. Every stages/*.json parses as a JSON object. An empty stages/ folder passes.
+# 4. Every skill has frontmatter with a name that matches its folder and a description.
+# 5. settings.json parses, keeps its deny rules, and no secret file or key is committed.
+check_json_and_skills() {
+  python3 - "$root" <<'PY' || fail=1
+import json, os, re, sys, glob
+root = sys.argv[1]
+errs = []
+for p in sorted(glob.glob(os.path.join(root, "stages", "*.json"))):
+    try:
+        with open(p) as f:
+            if not isinstance(json.load(f), dict):
+                errs.append("%s: top level must be a JSON object" % p)
+    except ValueError as e:
+        errs.append("%s: invalid JSON (%s)" % (p, e))
+for p in sorted(glob.glob(os.path.join(root, ".claude", "skills", "*", "SKILL.md"))):
+    folder = os.path.basename(os.path.dirname(p))
+    text = open(p).read()
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        errs.append("%s: no frontmatter" % p)
+        continue
+    fm = dict(l.split(":", 1) for l in m.group(1).splitlines() if ":" in l)
+    fm = {k.strip(): v.strip() for k, v in fm.items()}
+    if fm.get("name") != folder:
+        errs.append("%s: name %r does not match folder %r" % (p, fm.get("name"), folder))
+    if not fm.get("description"):
+        errs.append("%s: description missing" % p)
+sp = os.path.join(root, ".claude", "settings.json")
+try:
+    s = json.load(open(sp))
+    deny = s.get("permissions", {}).get("deny", [])
+    for need in ("Bash(git push *)", "Bash(gh pr merge *)", "Read(./.env)"):
+        if need not in deny:
+            errs.append("%s: deny rule %s missing" % (sp, need))
+    if s.get("sandbox", {}).get("allowUnsandboxedCommands") is not False:
+        errs.append("%s: sandbox.allowUnsandboxedCommands must be false" % sp)
+except (OSError, ValueError) as e:
+    errs.append("%s: cannot read settings (%s)" % (sp, e))
+for e in errs:
+    sys.stderr.write("verify: FAIL %s\n" % e)
+if errs:
+    sys.exit(1)
+print("verify: ok   stage profiles, skill frontmatter, settings")
+PY
+}
+
+# 6. No committed secrets, no settings.local.json, no third-party names.
+check_hygiene() {
+  local hits before="$fail"
+  hits="$(find . -path ./.git -prune -o \( -name '.env' -o -name '.env.*' -o -name 'settings.local.json' \) \
+       ! -name '.env.example' -type f -print)"
+  if [ -n "$hits" ]; then
+    bad "a secret or local settings file is present (.env or settings.local.json)"
+  fi
+  # Patterns are built in pieces so this file does not match itself.
+  hits="$(grep -rIl --exclude-dir=.git -e "sk-ant-""[A-Za-z0-9_-]\{10,\}" . || true)"
+  [ -z "$hits" ] || bad "API key shaped text in: $hits"
+  hits="$(grep -rIli --exclude-dir=.git -e "zazen""codes" . || true)"
+  [ -z "$hits" ] || bad "third-party name in: $hits"
+  # Only report ok when this check itself found nothing, not when an earlier one failed.
+  [ "$fail" -eq "$before" ] && ok "no secrets, no third-party names"
+  return 0
+}
+
+# 7. The repo's own tests, through the one file that defines passing.
+check_tests() {
+  if bash checks.sh >/dev/null; then ok "checks.sh tests pass"; else bad "checks.sh failed (run: bash checks.sh)"; fi
+}
+
+# 8. The factory end to end on one practice issue, dry run, no API key.
+check_dry_run() {
+  if [ ! -x factory/bin/run ]; then
+    echo "verify: skip dry-run factory (factory/bin/run not present at step-0)"
+    return 0
+  fi
+  if FACTORY_DRY_RUN=1 factory/bin/run 001 >/dev/null; then
+    ok "dry-run factory on issue 001"
+  else
+    bad "factory/bin/run 001 failed in dry-run mode"
+  fi
+}
+
+check_files
+check_shell
+check_json_and_skills
+check_hygiene
+check_tests
+check_dry_run
+
+if [ "$fail" -ne 0 ]; then
+  echo "verify: FAILED" >&2
+  exit 1
+fi
 echo "verify: ok"
