@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "Read(/{{WORKTREE}}/**)",
+      "Edit(/{{WORKTREE}}/**)",
+      "Write(/{{WORKTREE}}/**)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(python3 *)",
+      "Bash(bash checks.sh)"
+    ],
+    "deny": [
+      "WebSearch",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Edit(/{{WORKTREE}}/checks.sh)",
+      "Edit(/{{WORKTREE}}/stages/**)",
+      "Edit(/{{WORKTREE}}/factory/bin/**)",
+      "Bash(git push *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh *)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "network": { "allowedDomains": ["github.com", "pypi.org", "files.pythonhosted.org"] },
+    "filesystem": {
+      "allowWrite": ["{{WORKTREE}}"],
+      "denyRead": ["~/.ssh", "~/.aws", "~/.config/gh"]
+    }
+  }
+}

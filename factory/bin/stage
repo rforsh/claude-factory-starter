@@ -28,8 +28,12 @@ stage_cfg() {
   esac
 }
 
-# render <text>: fill the {{JOB_DIR}} placeholder with this job's absolute folder.
-render() { printf '%s' "${1//\{\{JOB_DIR\}\}/$JOB_DIR}"; }
+# render <text>: fill the {{JOB_DIR}} and {{WORKTREE}} placeholders with this job's absolute paths.
+# Profiles are shared files, so the per-job paths are filled in here, into a copy in the job folder.
+render() {
+  local t="${1//\{\{JOB_DIR\}\}/$JOB_DIR}"
+  printf '%s' "${t//\{\{WORKTREE\}\}/$JOB_DIR/worktree}"
+}
 
 # build_cmd: fills the CLAUDE_ARGS array for one stage.
 build_cmd() {

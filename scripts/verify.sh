@@ -104,6 +104,12 @@ print("verify: ok   stage profiles, skill frontmatter, settings")
 PY
 }
 
+# 5b. Each stage profile holds the rule for its kind (no shell, no network, no remote writes).
+check_profiles() {
+  if [ ! -f factory/lib/profiles.py ]; then return 0; fi
+  if python3 factory/lib/profiles.py "$root"; then ok "stage profiles hold their rules"; else bad "a stage profile breaks a rule (run: python3 factory/lib/profiles.py .)"; fi
+}
+
 # 6. No committed secrets, no settings.local.json, no third-party names.
 check_hygiene() {
   local hits before="$fail"
@@ -155,6 +161,7 @@ check_dry_run() {
 check_files
 check_shell
 check_json_and_skills
+check_profiles
 check_hygiene
 check_tests
 check_factory_tests
