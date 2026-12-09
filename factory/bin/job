@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# factory/bin/job new <issue> | show <job> | set <job> key=value ...
+# Creates a job folder for one issue and reads or writes its job.json through the one checked writer.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="${1:-}"
+case "$cmd" in
+  new)
+    issue="${2:-}"
+    [ -n "$issue" ] || die "factory/bin/job new" "an issue id is required, for example 001" "$FACTORY_ISSUES_DIR"
+    src=""
+    for f in "$FACTORY_ISSUES_DIR/$issue"-*.md; do [ -f "$f" ] && src="$f" && break; done
+    [ -n "$src" ] || die "factory/bin/job new" "no issue file for '$issue'" "$FACTORY_ISSUES_DIR/$issue-*.md"
+    job="job-$issue"
+    python3 "$FACTORY_ROOT/factory/lib/job.py" new "$job" "$issue" local
+    cp "$src" "$FACTORY_JOBS_DIR/$job/issue.md"
+    echo "$job"
+    ;;
+  show)
+    require_job "factory/bin/job show" "${2:-}"
+    python3 "$FACTORY_ROOT/factory/lib/job.py" show "$2"
+    ;;
+  set)
+    require_job "factory/bin/job set" "${2:-}"
+    shift
+    job_set "$@"
+    ;;
+  *)
+    die "factory/bin/job" "usage: job new <issue> | show <job> | set <job> key=value" "$0"
+    ;;
+esac

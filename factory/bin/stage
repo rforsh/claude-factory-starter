@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# factory/bin/stage <stage> <job>
+# Runs one model stage as its own claude process under that stage's profile, then checks
+# the output file. FACTORY_DRY_RUN=1 copies a canned file from factory/fixtures/<stage>/
+# instead of starting claude, and records a cost of 0.
+# Prints the output file path on success. Exits non-zero, naming the path, on any failure.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/stage"
+stage="${1:-}"
+job="${2:-}"
+[ -n "$stage" ] || die "$cmd" "a stage is required (intake)" "$FACTORY_ROOT/stages"
+require_job "$cmd" "$job"
+
+# stage_cfg <stage>: sets PROFILE (stages/<PROFILE>.json), OUT (the output file name),
+# TOOLS (the tool list the stage may see) and ALLOWED (the permission rules it may use).
+stage_cfg() {
+  case "$1" in
+    intake)
+      PROFILE=intake
+      OUT=intake.json
+      TOOLS="Read,Grep,Glob,Write"
+      ALLOWED="Read(/{{JOB_DIR}}/**),Write(/{{JOB_DIR}}/intake.json)"
+      ;;
+    *) die "$cmd" "unknown stage '$1', the stages are: intake" "$FACTORY_ROOT/stages" ;;
+  esac
+}
+
+# render <text>: fill the {{JOB_DIR}} placeholder with this job's absolute folder.
+render() { printf '%s' "${1//\{\{JOB_DIR\}\}/$JOB_DIR}"; }
+
+# build_cmd: fills the CLAUDE_ARGS array for one stage.
+build_cmd() {
+  local profile="$FACTORY_ROOT/stages/$PROFILE.json"
+  [ -f "$profile" ] || die "$cmd" "profile is missing" "$profile"
+  render "$(cat "$profile")" > "$JOB_DIR/profile-$stage.json"
+  CLAUDE_ARGS=(-p --settings "$JOB_DIR/profile-$stage.json"
+    --tools "$TOOLS" --allowedTools "$(render "$ALLOWED")" --output-format json)
+}
+
+dry_run_stage() {
+  local issue fixture ext="${OUT##*.}"
+  issue="$(job_get "$job" issue)"
+  fixture="$FACTORY_ROOT/factory/fixtures/$stage/$issue.$ext"
+  [ -f "$fixture" ] || fixture="$FACTORY_ROOT/factory/fixtures/$stage/default.$ext"
+  [ -f "$fixture" ] || die "$cmd" "no canned output for dry run" "$fixture"
+  cp "$fixture" "$JOB_DIR/$OUT"
+  printf '{"dry_run": true, "total_cost_usd": 0}\n' > "$JOB_DIR/stage-$stage.json"
+}
+
+real_stage() {
+  local prompt="$FACTORY_ROOT/factory/prompts/$stage.md"
+  command -v claude >/dev/null 2>&1 || die "$cmd" "claude is not on PATH" "$PATH"
+  [ -n "${ANTHROPIC_API_KEY:-}" ] || die "$cmd" "ANTHROPIC_API_KEY is not set in the environment" "(environment)"
+  [ -f "$prompt" ] || die "$cmd" "stage prompt is missing" "$prompt"
+  build_cmd
+  (cd "$JOB_DIR" && claude "${CLAUDE_ARGS[@]}" < "$prompt" > "$JOB_DIR/stage-$stage.json") ||
+    die "$cmd" "the $stage process exited non-zero" "$JOB_DIR/stage-$stage.json"
+}
+
+record_cost() {
+  local usd
+  usd="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("total_cost_usd", 0))' "$JOB_DIR/stage-$stage.json" 2>/dev/null)" ||
+    die "$cmd" "cannot read the stage cost" "$JOB_DIR/stage-$stage.json"
+  python3 "$FACTORY_ROOT/factory/lib/job.py" add-cost "$job" "$usd"
+}
+
+# pass_stage: after a stage passes, copy what later stages need into job.json.
+pass_stage() {
+  case "$stage" in
+    intake)
+      local fields decision risk surfaces
+      fields="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["decision"], d["risk"], json.dumps(d["surfaces"]).replace(" ", ""))' "$JOB_DIR/$OUT")"
+      read -r decision risk surfaces <<< "$fields"
+      job_set "$job" "risk=$risk" "surfaces=$surfaces"
+      [ "$decision" = reject ] && job_set "$job" status=rejected
+      ;;
+  esac
+  return 0
+}
+
+stage_cfg "$stage"
+# FACTORY_PRINT_CMD=1 prints the claude command line and changes nothing, so a test can read the flags.
+if [ "${FACTORY_PRINT_CMD:-0}" = 1 ]; then
+  build_cmd
+  echo "claude ${CLAUDE_ARGS[*]}"
+  exit 0
+fi
+job_set "$job" "stage=$stage" status=running
+rm -f "$JOB_DIR/$OUT"
+if [ "${FACTORY_DRY_RUN:-0}" = 1 ]; then dry_run_stage; else real_stage; fi
+record_cost
+if ! python3 "$FACTORY_ROOT/factory/lib/check.py" "$stage" "$JOB_DIR/$OUT"; then
+  job_set "$job" status=failed
+  exit 1
+fi
+if [ "$(job_get "$job" status)" = running ]; then job_set "$job" status=queued; fi
+pass_stage
+echo "$JOB_DIR/$OUT"
