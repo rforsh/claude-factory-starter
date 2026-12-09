@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# factory/bin/status
+# Prints one line per job, read from the job files and nothing else. A job it cannot read is
+# named with the path it could not read. Prints "no jobs" when the jobs folder is empty.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+python3 - "$FACTORY_JOBS_DIR" << 'PY'
+import glob
+import json
+import os
+import sys
+
+jobs_dir = sys.argv[1]
+paths = sorted(glob.glob(os.path.join(jobs_dir, "job-*", "job.json")))
+if not paths:
+    print("no jobs")
+    sys.exit(0)
+rows = [("JOB", "ISSUE", "STAGE", "STATUS", "RISK", "ROUND")]
+unreadable = 0
+for p in paths:
+    try:
+        j = json.load(open(p))
+        rows.append((j["id"], j["issue"], j["stage"], j["status"], j["risk"] or "-", str(j["round"])))
+    except (OSError, ValueError, KeyError) as e:
+        sys.stderr.write("factory/bin/status: cannot read %s (%s). Checked path: %s\n" % (p, e, p))
+        unreadable = 1
+widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+for r in rows:
+    print("  ".join(c.ljust(widths[i]) for i, c in enumerate(r)).rstrip())
+sys.exit(unreadable)
+PY

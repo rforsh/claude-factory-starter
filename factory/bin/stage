@@ -139,6 +139,8 @@ base_of_job() { git -C "$FACTORY_ROOT" merge-base HEAD "$FACTORY_BRANCH_PREFIX/$
 dry_run_stage() {
   local issue fixture ext="${OUT##*.}" overlay wt="$JOB_DIR/worktree"
   issue="$(job_get "$job" issue)"
+  # FACTORY_DRY_DELAY makes a dry-run stage take a moment, so a test can see jobs overlap.
+  sleep "${FACTORY_DRY_DELAY:-0}"
   if [ "$stage" = build ]; then
     # A canned build applies a canned change to the worktree, commits it and writes build.md
     # from what git reports, so the claim check and the gate judge a real diff.
@@ -192,10 +194,8 @@ real_stage() {
 }
 
 record_cost() {
-  local usd
-  usd="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("total_cost_usd", 0))' "$JOB_DIR/stage-$stage.json" 2> /dev/null)" ||
+  python3 "$FACTORY_ROOT/factory/lib/job.py" add-cost-from "$job" "$JOB_DIR/stage-$stage.json" ||
     die "$cmd" "cannot read the stage cost" "$JOB_DIR/stage-$stage.json"
-  python3 "$FACTORY_ROOT/factory/lib/job.py" add-cost "$job" "$usd"
 }
 
 # check_stage: the stage passes only when its output file holds a known verdict.
@@ -240,6 +240,13 @@ if [ "${FACTORY_PRINT_CMD:-0}" = 1 ]; then
   exit 0
 fi
 cd "$FACTORY_ROOT"
+
+# trace <start|end>: tests set FACTORY_TRACE to a file and read when each stage ran.
+trace() {
+  [ -z "${FACTORY_TRACE:-}" ] || python3 -c 'import sys,time; print(time.time(), sys.argv[1], sys.argv[2], sys.argv[3])' "$1" "$job" "$stage" >> "$FACTORY_TRACE"
+}
+trap 'trace end' EXIT
+trace start
 prepare
 job_set "$job" "stage=$stage" status=running
 rm -f "$JOB_DIR/$OUT"

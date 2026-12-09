@@ -128,6 +128,20 @@ def main(argv):
             fail(cmd, "cost must not be negative", path)
         rec["cost_usd"] = round(float(rec["cost_usd"] or 0) + usd, 6)
         save(path, rec)
+    elif cmd == "add-cost-from":
+        # Reads total_cost_usd from the stage's --output-format json file and adds it, in one call.
+        if len(argv) != 4:
+            fail(cmd, "needs <job> <stage-json-file>", path)
+        try:
+            with open(argv[3]) as f:
+                usd = float(json.load(f).get("total_cost_usd", 0))
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            fail(cmd, "cannot read a cost from the stage output (%s)" % e, argv[3])
+        if usd < 0:
+            fail(cmd, "cost must not be negative", argv[3])
+        rec = load(cmd, path)
+        rec["cost_usd"] = round(float(rec["cost_usd"] or 0) + usd, 6)
+        save(path, rec)
     elif cmd == "show":
         print(json.dumps(load(cmd, path), indent=2))
     else:

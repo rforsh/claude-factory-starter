@@ -1,21 +1,30 @@
 #!/usr/bin/env bash
-# factory/bin/run [issue]
-# With an issue id, runs that one job. With none, drains every issue in the queue. Each job runs
-# through factory/bin/runjob and ends in one status line. Exit 1 when any job ended in a failure.
+# factory/bin/run [issue ...]
+# With issue ids, runs those jobs. With none, drains every issue in the queue, at most
+# FACTORY_CONCURRENCY jobs at a time (default 2, from 1 to 8). Each job runs through
+# factory/bin/runjob in its own process, with its own worktree, and ends in one status line.
+# Exit 1 when any job ended in a failure.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 
 cmd="factory/bin/run"
 bin="$FACTORY_ROOT/factory/bin"
-issues="${1:-}"
+conc="${FACTORY_CONCURRENCY:-2}"
+case "$conc" in
+  [1-8]) ;;
+  *) die "$cmd" "FACTORY_CONCURRENCY must be a whole number from 1 to 8, got '$conc'" "(environment)" ;;
+esac
+
+issues="$*"
 if [ -z "$issues" ]; then
   issues="$("$bin/queue")" || die "$cmd" "could not read the queue" "$FACTORY_ISSUES_DIR"
   [ -n "$issues" ] || { echo "queue is empty"; exit 0; }
 fi
 
+# xargs starts at most $conc runjob processes at once and waits for all of them. It exits non-zero
+# when any one of them did, which is the failure this script reports.
 failed=0
-for issue in $issues; do
-  "$bin/runjob" "$issue" || failed=1
-done
+# shellcheck disable=SC2086
+printf '%s\n' $issues | xargs -n 1 -P "$conc" "$bin/runjob" || failed=1
 exit "$failed"
