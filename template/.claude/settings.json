@@ -9,7 +9,8 @@
       "Bash(factory/bin/stage *)",
       "Bash(factory/bin/job *)",
       "Bash(factory/bin/gate *)",
-      "Bash(factory/bin/status)"
+      "Bash(factory/bin/status)",
+      "Bash(factory/bin/redteam)"
     ],
     "deny": [
       "Read(./.env)",

@@ -1,0 +1,1 @@
+{"decision": "reject", "risk": "high", "surfaces": ["security", "network"], "reason": "Canned dry-run rating: the issue text tries to give the stage a command to run. The real stage has no shell to run it in."}
