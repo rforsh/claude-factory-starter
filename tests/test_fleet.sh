@@ -49,7 +49,7 @@ expect_eq "at a cap of 1 the peak is 1" 1 "$(max_overlap "$FACTORY_TRACE")"
 # Status prints what the files say and nothing else.
 out="$(factory/bin/status)"
 case "$out" in JOB*ISSUE*STAGE*STATUS*RISK*ROUND*) pass "status prints a header" ;; *) flunk "status header: $out" ;; esac
-expect_eq "status lists four jobs and a header" 5 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
+expect_eq "status lists four jobs, a header and a total" 6 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
 case "$out" in *"job-004"*"approved"*"low"*) pass "status shows job-004 approved at low risk" ;; *) flunk "status: $out" ;; esac
 printf 'not json' > "$FACTORY_JOBS_DIR/job-003/job.json"
 expect_err "an unreadable job is named with its path" "cannot read.*job-003/job.json.*Checked path" factory/bin/status

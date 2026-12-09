@@ -270,7 +270,16 @@ cd "$FACTORY_ROOT"
 trace() {
   [ -z "${FACTORY_TRACE:-}" ] || "$FACTORY_PY" -c 'import sys,time; print(time.time(), sys.argv[1], sys.argv[2], sys.argv[3])' "$1" "$job" "$stage" >> "$FACTORY_TRACE"
 }
-trap 'trace end' EXIT
+# on_exit: record the end time, and if the stage died while the job still says running, mark it failed,
+# so a crash in the middle of a stage never leaves a job that looks alive.
+on_exit() {
+  local rc=$?
+  trace end
+  if [ "$rc" -ne 0 ] && [ "$("$FACTORY_ROOT/factory/bin/job" show "$job" 2> /dev/null | "$FACTORY_PY" -c 'import json,sys; print(json.load(sys.stdin)["status"])' 2> /dev/null)" = running ]; then
+    job_set "$job" status=failed 2> /dev/null || true
+  fi
+}
+trap on_exit EXIT
 trace start
 prepare
 job_set "$job" "stage=$stage" status=running

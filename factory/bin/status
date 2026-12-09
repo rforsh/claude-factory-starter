@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # factory/bin/status
-# Prints one line per job, read from the job files and nothing else. A job it cannot read is
-# named with the path it could not read. Prints "no jobs" when the jobs folder is empty.
+# Prints one line per job, read from the job files and nothing else, with the cost of each job in
+# US dollars and the total. A job it cannot read is named with the path it could not read. Prints
+# "no jobs" when the jobs folder is empty. The cost is the sum of total_cost_usd from every stage
+# that ran, as recorded in job.json. A dry run costs 0.
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
@@ -17,15 +19,19 @@ paths = sorted(glob.glob(os.path.join(jobs_dir, "job-*", "job.json")))
 if not paths:
     print("no jobs")
     sys.exit(0)
-rows = [("JOB", "ISSUE", "STAGE", "STATUS", "RISK", "ROUND")]
+rows = [("JOB", "ISSUE", "STAGE", "STATUS", "RISK", "ROUND", "COST")]
 unreadable = 0
+total = 0.0
 for p in paths:
     try:
         j = json.load(open(p))
-        rows.append((j["id"], j["issue"], j["stage"], j["status"], j["risk"] or "-", str(j["round"])))
-    except (OSError, ValueError, KeyError) as e:
+        cost = float(j["cost_usd"] or 0)
+        total += cost
+        rows.append((j["id"], j["issue"], j["stage"], j["status"], j["risk"] or "-", str(j["round"]), "$%.4f" % cost))
+    except (OSError, ValueError, KeyError, TypeError) as e:
         sys.stderr.write("factory/bin/status: cannot read %s (%s). Checked path: %s\n" % (p, e, p))
         unreadable = 1
+rows.append(("TOTAL", "", "", "", "", "", "$%.4f" % total))
 widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
 for r in rows:
     print("  ".join(c.ljust(widths[i]) for i, c in enumerate(r)).rstrip())
