@@ -56,4 +56,12 @@ git -C "$wt" add -A
 git -C "$wt" -c user.name=t -c user.email=t@localhost commit -q -m "make the check pass"
 expect_err "a protected path change fails the gate" "protected path changed: checks.sh" factory/bin/gate "$job"
 expect_eq "gate.json lists the protected path" checks.sh "$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["protected_changes"]))' "$FACTORY_JOBS_DIR/$job/gate.json")"
+
+# A protected file moved to an unprotected path still counts. A plain diff reports only the new
+# name of a rename, so the gate must list the old path too.
+git -C "$wt" reset -q --hard HEAD~1
+mkdir -p "$wt/notes"
+git -C "$wt" mv stages/builder.json notes/builder.json
+git -C "$wt" -c user.name=t -c user.email=t@localhost commit -q -m "move a protected file out of stages"
+expect_err "a protected file renamed out of its folder fails the gate" "protected path changed: stages/builder.json" factory/bin/gate "$job"
 finish
