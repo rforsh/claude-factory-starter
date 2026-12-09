@@ -161,8 +161,11 @@ dry_run_stage() {
   else
     fixture="$FACTORY_ROOT/factory/fixtures/$stage/$issue.$ext"
     [ -f "$fixture" ] || fixture="$FACTORY_ROOT/factory/fixtures/$stage/default.$ext"
-    # FACTORY_DRY_VERDICT=changes makes a dry-run review ask for changes, to exercise the loop.
-    if [ -n "${FACTORY_DRY_VERDICT:-}" ]; then fixture="$FACTORY_ROOT/factory/fixtures/$stage/$FACTORY_DRY_VERDICT.$ext"; fi
+    # FACTORY_DRY_VERDICT=changes makes a dry-run review ask for changes, and =reject makes a dry-run
+    # intake reject. A stage with no canned file by that name keeps its normal one.
+    if [ -n "${FACTORY_DRY_VERDICT:-}" ] && [ -f "$FACTORY_ROOT/factory/fixtures/$stage/$FACTORY_DRY_VERDICT.$ext" ]; then
+      fixture="$FACTORY_ROOT/factory/fixtures/$stage/$FACTORY_DRY_VERDICT.$ext"
+    fi
     [ -f "$fixture" ] || die "$cmd" "no canned output for dry run" "$fixture"
     cp "$fixture" "$JOB_DIR/$OUT"
   fi

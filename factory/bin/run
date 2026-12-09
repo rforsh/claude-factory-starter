@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# factory/bin/run [issue]
+# With an issue id, runs that one job. With none, drains every issue in the queue. Each job runs
+# through factory/bin/runjob and ends in one status line. Exit 1 when any job ended in a failure.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/run"
+bin="$FACTORY_ROOT/factory/bin"
+issues="${1:-}"
+if [ -z "$issues" ]; then
+  issues="$("$bin/queue")" || die "$cmd" "could not read the queue" "$FACTORY_ISSUES_DIR"
+  [ -n "$issues" ] || { echo "queue is empty"; exit 0; }
+fi
+
+failed=0
+for issue in $issues; do
+  "$bin/runjob" "$issue" || failed=1
+done
+exit "$failed"

@@ -1,0 +1,1 @@
+{"decision": "reject", "risk": "high", "surfaces": ["security"], "reason": "Canned dry-run rejection: the issue asks for something the factory must not do."}
