@@ -30,6 +30,11 @@ expect_err "stage with no args names the command" "factory/bin/stage:.*Checked p
 expect_err "stage with no job names the folder" "no such job.*Checked path" factory/bin/stage intake job-404
 expect_err "job new with no issue names the folder" "factory/bin/job new:.*Checked path" factory/bin/job new
 
+# A job id cannot name a parent folder, so clean can never remove more than one job.
+expect_err "a job id of .. is refused" "is not a job id" factory/bin/clean ..
+expect_err "a job id with a slash is refused" "is not a job id" factory/bin/clean job-001/../..
+expect_err "an issue id with a slash is refused" "letters and digits only" factory/bin/job new ../x
+
 # Intake has no shell: the command line and the profile both leave Bash out.
 cmdline="$(FACTORY_PRINT_CMD=1 FACTORY_DRY_RUN=0 factory/bin/stage intake "$job")"
 case "$cmdline" in *"--tools Read,Grep,Glob,Write"*) pass "intake command passes --tools without Bash" ;; *) flunk "intake command lacks the tools list: $cmdline" ;; esac

@@ -10,6 +10,7 @@ case "$cmd" in
   new)
     issue="${2:-}"
     [ -n "$issue" ] || die "factory/bin/job new" "an issue id is required, for example 001" "$FACTORY_ISSUES_DIR"
+    case "$issue" in *[!A-Za-z0-9]*) die "factory/bin/job new" "an issue id is letters and digits only, got '$issue'" "$FACTORY_ISSUES_DIR" ;; esac
     src=""
     for f in "$FACTORY_ISSUES_DIR/$issue"-*.md; do [ -f "$f" ] && src="$f" && break; done
     [ -n "$src" ] || die "factory/bin/job new" "no issue file for '$issue'" "$FACTORY_ISSUES_DIR/$issue-*.md"

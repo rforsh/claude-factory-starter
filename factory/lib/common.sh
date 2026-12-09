@@ -22,6 +22,12 @@ die() {
 # require_job <command> <job>: the job folder must exist. Sets JOB_DIR.
 require_job() {
   [ -n "${2:-}" ] || die "$1" "a job is required, for example job-001" "$FACTORY_JOBS_DIR"
+  # A job id is job- and letters or digits, so it can never name a parent folder like ".." or hold a slash.
+  case "$2" in
+    job-*[!A-Za-z0-9]* | job-) die "$1" "'$2' is not a job id, a job id is job- and letters or digits" "$FACTORY_JOBS_DIR" ;;
+    job-*) ;;
+    *) die "$1" "'$2' is not a job id, a job id is job- and letters or digits" "$FACTORY_JOBS_DIR" ;;
+  esac
   JOB_DIR="$FACTORY_JOBS_DIR/$2"
   [ -d "$JOB_DIR" ] || die "$1" "no such job '$2'" "$JOB_DIR"
 }
