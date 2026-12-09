@@ -28,7 +28,7 @@ check_files() {
 check_shell() {
   local files=() f
   while IFS= read -r f; do files+=("$f"); done < <(
-    find scripts .claude/hooks factory/bin -type f \( -name '*.sh' -o -path 'factory/bin/*' \) 2>/dev/null
+    find scripts template/.claude/hooks factory/bin -type f \( -name '*.sh' -o -path 'factory/bin/*' \) 2>/dev/null
     echo checks.sh
   )
   if command -v shellcheck >/dev/null 2>&1; then
@@ -42,7 +42,7 @@ check_shell() {
 
 # 3. Every stages/*.json parses as a JSON object. An empty stages/ folder passes.
 # 4. Every skill has frontmatter with a name that matches its folder and a description.
-# 5. settings.json parses, keeps its deny rules, and no secret file or key is committed.
+# 5. template/.claude/settings.json parses and keeps its deny rules, the root settings stay minimal, and no secret file or key is committed.
 check_json_and_skills() {
   python3 - "$root" <<'PY' || fail=1
 import json, os, re, sys, glob
@@ -55,7 +55,7 @@ for p in sorted(glob.glob(os.path.join(root, "stages", "*.json"))):
                 errs.append("%s: top level must be a JSON object" % p)
     except ValueError as e:
         errs.append("%s: invalid JSON (%s)" % (p, e))
-for p in sorted(glob.glob(os.path.join(root, ".claude", "skills", "*", "SKILL.md"))):
+for p in sorted(glob.glob(os.path.join(root, "template", ".claude", "skills", "*", "SKILL.md"))):
     folder = os.path.basename(os.path.dirname(p))
     text = open(p).read()
     m = re.match(r"---\n(.*?)\n---\n", text, re.S)
@@ -68,17 +68,34 @@ for p in sorted(glob.glob(os.path.join(root, ".claude", "skills", "*", "SKILL.md
         errs.append("%s: name %r does not match folder %r" % (p, fm.get("name"), folder))
     if not fm.get("description"):
         errs.append("%s: description missing" % p)
-sp = os.path.join(root, ".claude", "settings.json")
+sp = os.path.join(root, "template", ".claude", "settings.json")
 try:
     s = json.load(open(sp))
     deny = s.get("permissions", {}).get("deny", [])
-    for need in ("Bash(git push *)", "Bash(gh pr merge *)", "Read(./.env)"):
+    for need in ("Bash(git push *)", "Bash(gh pr merge *)", "Read(./.env)", "Read(./.env.*)", "Read(./.claude/settings.local.json)"):
         if need not in deny:
             errs.append("%s: deny rule %s missing" % (sp, need))
+    if s.get("sandbox", {}).get("enabled") is not True:
+        errs.append("%s: sandbox.enabled must be true" % sp)
     if s.get("sandbox", {}).get("allowUnsandboxedCommands") is not False:
         errs.append("%s: sandbox.allowUnsandboxedCommands must be false" % sp)
 except (OSError, ValueError) as e:
     errs.append("%s: cannot read settings (%s)" % (sp, e))
+# The repo's own root settings must not carry the teaching harness, or every dev
+# and board session opened here is sandboxed and cannot ship or merge PRs.
+rp = os.path.join(root, ".claude", "settings.json")
+# An attendee repo has the harness installed at this path (a byte copy of the template), which is correct there.
+installed = os.path.exists(rp) and open(rp).read() == open(sp).read()
+if os.path.exists(rp) and not installed:
+    try:
+        r = json.load(open(rp))
+        if "sandbox" in r:
+            errs.append("%s: root settings must not set sandbox (the harness lives in template/.claude)" % rp)
+        for banned in ("Bash(git pu" "sh *)", "Bash(gh pr merge *)"):
+            if banned in r.get("permissions", {}).get("deny", []):
+                errs.append("%s: root settings must not deny %s" % (rp, banned))
+    except (OSError, ValueError) as e:
+        errs.append("%s: cannot read settings (%s)" % (rp, e))
 for e in errs:
     sys.stderr.write("verify: FAIL %s\n" % e)
 if errs:

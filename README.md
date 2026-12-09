@@ -18,7 +18,7 @@ CC 401 is Sandboxed software factories at scale, the top of a four level ladder.
 ## Quick start
 
 1. Make an empty git repository and open Claude Code in it.
-2. Paste the prompt from `STARTER_PROMPT.md`.
+2. Paste the prompt from `STARTER_PROMPT.md`. The prompt also installs the harness from `template/.claude/` into `.claude/` with `mkdir -p .claude && cp -R template/.claude/. .claude/`. If you start from a tag instead, run that command yourself. It overwrites the tag's minimal `.claude/settings.json`, which is the dev setting for this repo.
 3. Run `bash scripts/verify.sh`. It prints `verify: ok` when the skeleton is right.
 4. Follow the step labs in order. Each lab ends at a tag. If you fall behind, run `git checkout <tag>` and carry on.
 
@@ -30,7 +30,7 @@ Only `step-0` exists so far. Later rows appear as each step lands.
 
 | Step | What it adds | Tag |
 |---|---|---|
-| 0 | The harness, empty `factory/` and `stages/`, `checks.sh`, `scripts/verify.sh`, the practice repo and its five issues | `step-0` |
+| 0 | The harness in `template/.claude/` (installed as `.claude/`), empty `factory/` and `stages/`, `checks.sh`, `scripts/verify.sh`, the practice repo and its five issues | `step-0` |
 
 ## Prerequisites
 
