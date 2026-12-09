@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# factory/bin/sandbox-run <dir> -- <command> [args...]
+# Runs one command in <dir> with no network and with writes limited to <dir> and the temp folders.
+# Uses srt (the sandbox runtime) with stages/gate-srt.json when it is installed. Without srt it
+# falls back to sandbox-exec on macOS or unshare on Linux. With none of them it refuses, because a
+# check that ran with the network open could pass for the wrong reason. It never runs unsandboxed.
+# FACTORY_SANDBOX forces one mechanism: srt, sandbox-exec or unshare. Prints the mechanism it used
+# on the first line of stderr as "sandbox-run: using <name>".
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/sandbox-run"
+dir="${1:-}"
+[ -n "$dir" ] || die "$cmd" "a folder to run in is required" "$FACTORY_ROOT"
+[ -d "$dir" ] || die "$cmd" "no such folder" "$dir"
+[ "${2:-}" = -- ] && [ -n "${3:-}" ] || die "$cmd" "usage: sandbox-run <dir> -- <command> [args...]" "$dir"
+shift 2
+dir="$(cd -P "$dir" && pwd)"
+settings="$FACTORY_ROOT/stages/gate-srt.json"
+
+use_srt() { command -v srt > /dev/null 2>&1 && [ -f "$settings" ]; }
+use_sandbox_exec() { [ "$(uname -s)" = Darwin ] && command -v sandbox-exec > /dev/null 2>&1; }
+use_unshare() { command -v unshare > /dev/null 2>&1 && unshare -rn true > /dev/null 2>&1; }
+
+pick="${FACTORY_SANDBOX:-auto}"
+if [ "$pick" = auto ]; then
+  if use_srt; then pick=srt; elif use_sandbox_exec; then pick=sandbox-exec; elif use_unshare; then pick=unshare; else pick=none; fi
+fi
+echo "sandbox-run: using $pick" >&2
+
+case "$pick" in
+  srt)
+    use_srt || die "$cmd" "srt is not installed or $settings is missing" "$settings"
+    cd "$dir"
+    exec srt --settings "$settings" "$@"
+    ;;
+  sandbox-exec)
+    use_sandbox_exec || die "$cmd" "sandbox-exec is not available on this machine" "/usr/bin/sandbox-exec"
+    profile="(version 1)(allow default)(deny network*)
+(deny file-write* (require-not (require-any (subpath \"$dir\") (subpath \"/private/tmp\") (subpath \"/private/var/folders\") (subpath \"/dev\"))))"
+    cd "$dir"
+    exec sandbox-exec -p "$profile" "$@"
+    ;;
+  unshare)
+    use_unshare || die "$cmd" "unshare cannot make a network namespace here" "unshare -rn"
+    cd "$dir"
+    exec unshare -rn "$@"
+    ;;
+  *)
+    die "$cmd" "no sandbox is available (need srt, sandbox-exec or unshare), refusing to run with the network open" "$settings" 3
+    ;;
+esac

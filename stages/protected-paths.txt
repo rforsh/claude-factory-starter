@@ -1,0 +1,6 @@
+checks.sh
+stages/**
+factory/bin/**
+factory/lib/**
+template/.claude/settings.json
+.claude/settings.json
