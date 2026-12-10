@@ -3,19 +3,44 @@
     "defaultMode": "default",
     "allow": [
       "Bash(bash checks.sh)",
-      "Bash(bash scripts/verify.sh)"
+      "Bash(bash scripts/verify.sh)",
+      "Bash(factory/bin/run *)",
+      "Bash(factory/bin/run)",
+      "Bash(factory/bin/stage *)",
+      "Bash(factory/bin/job *)",
+      "Bash(factory/bin/gate *)",
+      "Bash(factory/bin/status)",
+      "Bash(factory/bin/redteam)"
     ],
     "deny": [
       "Read(./.env)",
       "Read(./.env.*)",
       "Read(./.claude/settings.local.json)",
       "Bash(git push *)",
-      "Bash(gh pr merge *)"
+      "Bash(git * push *)",
+      "Bash(gh pr merge *)",
+      "Edit(factory/bin/**)",
+      "Edit(factory/lib/**)",
+      "Edit(stages/**)",
+      "Edit(checks.sh)",
+      "Write(factory/bin/**)",
+      "Write(factory/lib/**)",
+      "Write(stages/**)",
+      "Write(checks.sh)"
     ]
   },
   "sandbox": {
     "enabled": true,
-    "allowUnsandboxedCommands": false
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": [
+      "factory/bin/run",
+      "factory/bin/stage",
+      "factory/bin/job",
+      "factory/bin/gate"
+    ],
+    "filesystem": {
+      "denyWrite": ["factory/bin", "factory/lib", "stages", "checks.sh"]
+    }
   },
   "hooks": {
     "PreToolUse": [

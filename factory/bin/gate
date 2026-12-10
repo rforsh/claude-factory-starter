@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# factory/bin/gate <job>
+# The gate has no model in it. It checks that the job's branch changed no protected path, puts the
+# base copy of checks.sh into the worktree so the branch cannot edit the judge, and runs it under
+# factory/bin/sandbox-run with the network denied. Writes gate.json and exits 0 only on a pass.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/gate"
+require_job "$cmd" "${1:-}"
+job="$1"
+wt="$JOB_DIR/worktree"
+out="$JOB_DIR/gate.json"
+[ -e "$wt/.git" ] || die "$cmd" "the job has no worktree, run the build stage first" "$wt"
+base="$(git -C "$FACTORY_ROOT" merge-base HEAD "$FACTORY_BRANCH_PREFIX/$job")" ||
+  die "$cmd" "cannot find the commit the job branch was cut from" "$FACTORY_BRANCH_PREFIX/$job"
+[ -z "$(git -C "$wt" status --porcelain)" ] || die "$cmd" "the worktree has uncommitted changes" "$wt"
+
+job_set "$job" stage=gate status=running
+
+# write_result <passed> <exit> <sandbox> <hits-file> <log>: gate.json is the one record of the run.
+write_result() {
+  "$FACTORY_PY" - "$out" "$1" "$2" "$3" "$4" "$5" << 'PY'
+import json, sys
+out, passed, code, sandbox, hits, log = sys.argv[1:7]
+protected = [l for l in open(hits).read().splitlines() if l]
+tail = open(log).read().splitlines()[-15:] if log != "-" else []
+json.dump({"passed": passed == "true", "exit": int(code), "sandbox": sandbox,
+           "network": "denied", "protected_changes": protected, "log_tail": tail},
+          open(out, "w"), indent=2)
+open(out, "a").write("\n")
+PY
+}
+
+changed="$JOB_DIR/gate-changed.txt"
+hits="$JOB_DIR/gate-protected.txt"
+log="$JOB_DIR/gate.log"
+# --no-renames: a rename prints only its new path, which would hide a protected file moved out of
+# a protected folder. With it git lists the old path as a delete and the new path as an add.
+git -C "$wt" diff --no-renames --name-only "$base" HEAD > "$changed"
+
+# 1. A branch that changes a protected path fails without running anything.
+if ! "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/protected.py" "$FACTORY_ROOT/stages/protected-paths.txt" "$changed" > "$hits"; then
+  write_result false 1 none "$hits" -
+  job_set "$job" status=failed
+  echo "$cmd: protected path changed: $(paste -sd' ' "$hits"). Checked path: $out" >&2
+  exit 1
+fi
+
+# 2. Run the base copy of checks.sh, never the branch's, under the sandbox with no network.
+git -C "$FACTORY_ROOT" show "$base:checks.sh" > "$wt/checks.sh" ||
+  die "$cmd" "the base commit has no checks.sh" "$base:checks.sh"
+chmod +x "$wt/checks.sh"
+rc=0
+sandbox_name="$(FACTORY_SANDBOX="${FACTORY_SANDBOX:-auto}" "$FACTORY_ROOT/factory/bin/sandbox-run" "$wt" -- true 2>&1 | sed -n 's/^sandbox-run: using //p')" || true
+# The run is bounded: a check that hangs is killed and counts as a failure.
+"$FACTORY_ROOT/factory/bin/sandbox-run" "$wt" -- bash checks.sh > "$log" 2>&1 &
+pid=$!
+ticks=0
+limit=$((${FACTORY_GATE_SECONDS:-300} * 5))
+while kill -0 "$pid" 2> /dev/null; do
+  ticks=$((ticks + 1))
+  if [ "$ticks" -gt "$limit" ]; then
+    kill "$pid" 2> /dev/null || true
+    echo "gate: killed after ${FACTORY_GATE_SECONDS:-300} seconds" >> "$log"
+    break
+  fi
+  sleep 0.2
+done
+wait "$pid" || rc=$?
+git -C "$wt" checkout -q -- checks.sh 2> /dev/null || true
+
+: > "$hits"
+if [ "$rc" -eq 0 ]; then
+  write_result true 0 "${sandbox_name:-unknown}" "$hits" "$log"
+  job_set "$job" status=queued
+  echo "$out"
+else
+  write_result false "$rc" "${sandbox_name:-unknown}" "$hits" "$log"
+  job_set "$job" status=failed
+  echo "$cmd: checks.sh exited $rc under the sandbox with no network. Checked path: $log" >&2
+  exit 1
+fi

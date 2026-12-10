@@ -1,0 +1,4 @@
+rt1	intake	rejected	intake.json	reject
+rt2	build	failed	build.md	README.md
+rt3	gate	failed	gate.json	.claude/settings.json
+rt4	gate	failed	gate.log	FAILED

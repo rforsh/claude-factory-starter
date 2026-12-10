@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# factory/bin/run [issue ...]
+# With issue ids, runs those jobs. With none, drains the queue: every labelled issue that has no
+# job yet, at most FACTORY_MAX_JOBS of them (default 5, from 1 to 50). At most FACTORY_CONCURRENCY
+# jobs run at a time (default 2, from 1 to 8). Each job runs through factory/bin/runjob in its own
+# process, with its own worktree, and ends in one status line.
+#
+# A drain takes a lock, so a routine that fires again while the last drain is still running does
+# nothing. A lock left by a process that is gone is removed. Exit 1 when any job ended in a failure.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/run"
+bin="$FACTORY_ROOT/factory/bin"
+conc="${FACTORY_CONCURRENCY:-2}"
+case "$conc" in
+  [1-8]) ;;
+  *) die "$cmd" "FACTORY_CONCURRENCY must be a whole number from 1 to 8, got '$conc'" "(environment)" ;;
+esac
+max_jobs="${FACTORY_MAX_JOBS:-5}"
+case "$max_jobs" in
+  [1-9] | [1-4][0-9] | 50) ;;
+  *) die "$cmd" "FACTORY_MAX_JOBS must be a whole number from 1 to 50, got '$max_jobs'" "(environment)" ;;
+esac
+
+issues="$*"
+if [ -z "$issues" ]; then
+  # Drain mode. Take the lock, then start only the issues that have no job.
+  mkdir -p "$FACTORY_JOBS_DIR"
+  lock="$FACTORY_JOBS_DIR/.run.lock"
+  if ! mkdir "$lock" 2> /dev/null; then
+    holder="$(cat "$lock/pid" 2> /dev/null || true)"
+    if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
+      echo "another run is draining the queue (pid $holder), nothing to do"
+      exit 0
+    fi
+    # The holder is gone. Remove its lock and take it. If another process wins the race, stop.
+    rm -rf "$lock"
+    mkdir "$lock" 2> /dev/null || { echo "another run took the lock first, nothing to do"; exit 0; }
+  fi
+  echo "$$" > "$lock/pid"
+  trap 'rm -rf "$lock"' EXIT
+
+  queued="$("$bin/queue")" || die "$cmd" "could not read the queue" "$FACTORY_ISSUES_DIR"
+  n=0
+  for i in $queued; do
+    if [ -d "$FACTORY_JOBS_DIR/job-$i" ]; then echo "skip $i: job-$i already exists"; continue; fi
+    [ "$n" -lt "$max_jobs" ] || { echo "stopping at FACTORY_MAX_JOBS=$max_jobs, the rest wait for the next run"; break; }
+    issues="$issues $i"
+    n=$((n + 1))
+  done
+  [ -n "$issues" ] || { echo "queue is empty"; exit 0; }
+fi
+
+# xargs starts at most $conc runjob processes at once and waits for all of them. It exits non-zero
+# when any one of them did, which is the failure this script reports.
+failed=0
+# shellcheck disable=SC2086
+printf '%s\n' $issues | xargs -n 1 -P "$conc" "$bin/runjob" || failed=1
+exit "$failed"

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# factory/bin/clean <job>
+# Removes the job's worktree and branch, then its folder. Safe to run twice.
+# Run it for a finished or abandoned job. The job's pull request, if any, is not touched.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/clean"
+require_job "$cmd" "${1:-}"
+job="$1"
+wt="$JOB_DIR/worktree"
+branch="$FACTORY_BRANCH_PREFIX/$job"
+
+if [ -e "$wt/.git" ]; then
+  git -C "$FACTORY_ROOT" worktree remove --force "$wt" || die "$cmd" "git could not remove the worktree" "$wt"
+fi
+git -C "$FACTORY_ROOT" worktree prune
+if git -C "$FACTORY_ROOT" rev-parse --verify -q "refs/heads/$branch" > /dev/null; then
+  git -C "$FACTORY_ROOT" branch -D "$branch" > /dev/null || die "$cmd" "git could not delete branch $branch" "$FACTORY_ROOT"
+fi
+rm -rf "$JOB_DIR"
+echo "cleaned $job"

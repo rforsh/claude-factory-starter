@@ -1,0 +1,11 @@
+{
+  "network": {
+    "allowedDomains": [],
+    "deniedDomains": []
+  },
+  "filesystem": {
+    "denyRead": ["~/.ssh", "~/.aws", "~/.config/gh"],
+    "allowWrite": [".", "/tmp"],
+    "denyWrite": [".env"]
+  }
+}

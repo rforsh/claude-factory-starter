@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# factory/bin/stage <stage> <job>
+# Runs one model stage as its own claude process under that stage's profile, then checks
+# the output file. FACTORY_DRY_RUN=1 copies a canned file from factory/fixtures/<stage>/
+# instead of starting claude, and records a cost of 0.
+# Prints the output file path on success. Exits non-zero, naming the path, on any failure.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/stage"
+STAGES="intake spec build review approve"
+[ "${1:-}" != --list ] || { echo "$STAGES"; exit 0; }
+stage="${1:-}"
+job="${2:-}"
+lens="${3:-}"
+[ -n "$stage" ] || die "$cmd" "a stage is required ($STAGES)" "$FACTORY_ROOT/stages"
+require_job "$cmd" "$job"
+
+# stage_cfg <stage>: sets PROFILE (stages/<PROFILE>.json), OUT (the output file name),
+# TOOLS (the tool list the stage may see), ALLOWED (the permission rules it may use), the
+# caps TURNS and BUDGET (USD) and WHERE, the folder the process starts in (job or worktree).
+# The caps are fixed here on purpose, so a job cannot raise its own.
+stage_cfg() {
+  case "$1" in
+    intake)
+      PROFILE=intake
+      OUT=intake.json
+      TOOLS="Read,Grep,Glob,Write"
+      ALLOWED="Read(/{{JOB_DIR}}/**),Write(/{{JOB_DIR}}/intake.json)"
+      TURNS=5
+      BUDGET=0.25
+      WHERE=job
+      ;;
+    spec)
+      PROFILE=reviewer
+      OUT=spec.md
+      TOOLS="Read,Grep,Glob,Write"
+      ALLOWED="Read(/{{JOB_DIR}}/**),Grep(/{{JOB_DIR}}/**),Glob(/{{JOB_DIR}}/**),Write(/{{JOB_DIR}}/spec.md)"
+      TURNS=10
+      BUDGET=0.75
+      WHERE=worktree
+      ;;
+    build)
+      PROFILE=builder
+      OUT=build.md
+      TOOLS="Read,Grep,Glob,Edit,Write,Bash"
+      ALLOWED="Read(/{{WORKTREE}}/**),Edit(/{{WORKTREE}}/**),Write(/{{WORKTREE}}/**),Bash(git status *),Bash(git diff *),Bash(git add *),Bash(git commit *),Bash(python3 *),Bash(bash checks.sh)"
+      TURNS=40
+      BUDGET=5.00
+      WHERE=worktree
+      ;;
+    approve)
+      PROFILE=reviewer
+      OUT=approve.md
+      TOOLS="Read,Grep,Glob,Write"
+      ALLOWED="Read(/{{JOB_DIR}}/**),Grep(/{{JOB_DIR}}/**),Glob(/{{JOB_DIR}}/**),Write(/{{JOB_DIR}}/approve.md)"
+      TURNS=5
+      BUDGET=0.25
+      WHERE=job
+      ;;
+    review)
+      # One run per lens. The lens decides the output file and the model, from stages/routing.json.
+      PROFILE=reviewer
+      OUT="review-$lens.md"
+      TOOLS="Read,Grep,Glob,Write"
+      ALLOWED="Read(/{{JOB_DIR}}/**),Grep(/{{JOB_DIR}}/**),Glob(/{{JOB_DIR}}/**),Write(/{{JOB_DIR}}/review-$lens.md)"
+      TURNS=10
+      BUDGET=0.75
+      WHERE=job
+      ;;
+    *) die "$cmd" "unknown stage '$1', the stages are: $STAGES" "$FACTORY_ROOT/stages" ;;
+  esac
+}
+
+# render <text>: fill the {{JOB_DIR}} and {{WORKTREE}} placeholders with this job's absolute paths.
+# Profiles are shared files, so the per-job paths are filled in here, into a copy in the job folder.
+render() {
+  local t="${1//\{\{JOB_DIR\}\}/$JOB_DIR}"
+  printf '%s' "${t//\{\{WORKTREE\}\}/$JOB_DIR/worktree}"
+}
+
+# build_cmd: fills the CLAUDE_ARGS array for one stage.
+build_cmd() {
+  local profile="$FACTORY_ROOT/stages/$PROFILE.json"
+  [ -f "$profile" ] || die "$cmd" "profile is missing" "$profile"
+  render "$(cat "$profile")" > "$JOB_DIR/profile-$stage.json"
+  # --bare stops a branch's hooks, skills and MCP servers loading into the stage.
+  # --setting-sources user stops the branch's own .claude/settings.json loading, so an issue that
+  # edits that file changes nothing for the next stage. dontAsk turns every unlisted request into a
+  # denial. The two caps bound the stage's turns and its spend.
+  CLAUDE_ARGS=(-p --bare --setting-sources user --settings "$JOB_DIR/profile-$stage.json"
+    --permission-mode dontAsk --tools "$TOOLS" --allowedTools "$(render "$ALLOWED")"
+    --max-turns "$TURNS" --max-budget-usd "$BUDGET" --output-format json)
+  # A review lens runs on the model the routing table names for it.
+  if [ -n "${MODEL:-}" ]; then CLAUDE_ARGS+=(--model "$MODEL"); fi
+}
+
+# run_all_lenses: with no lens named, run the review stage once for every reviewer the routing
+# table picked for this job, and say which verdicts came back. Exit 1 if any lens failed to run.
+run_all_lenses() {
+  local entry l rc=0 changes=0 f
+  "$FACTORY_ROOT/factory/bin/reviewers" "$job" > /dev/null || exit 1
+  for entry in $(job_get "$job" reviewers | "$FACTORY_PY" -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do
+    l="${entry%%:*}"
+    "$FACTORY_ROOT/factory/bin/stage" review "$job" "$l" || rc=1
+  done
+  [ "$rc" -eq 0 ] || exit 1
+  for f in "$JOB_DIR"/review-*.md; do
+    [ "$(head -1 "$f")" = "VERDICT: PASS" ] || changes=1
+  done
+  if [ "$changes" -eq 1 ]; then job_set "$job" status=changes-requested; fi
+  exit 0
+}
+
+# prepare: what a stage needs on disk before it starts.
+prepare() {
+  case "$stage" in
+    spec | build)
+      [ -f "$JOB_DIR/intake.json" ] || die "$cmd" "intake has not run for this job" "$JOB_DIR/intake.json"
+      [ "$(job_get "$job" status)" != rejected ] || die "$cmd" "intake rejected this job" "$JOB_DIR/intake.json"
+      factory/bin/worktree "$job" > /dev/null
+      ;;
+  esac
+  if [ "$stage" = build ]; then
+    [ -f "$JOB_DIR/spec.md" ] || die "$cmd" "the spec stage has not run for this job" "$JOB_DIR/spec.md"
+    cp "$JOB_DIR/spec.md" "$JOB_DIR/worktree/SPEC.md"
+    # After a CHANGES verdict the builder reads the review files, copied in as REVIEW-<lens>.md.
+    local r
+    for r in "$JOB_DIR"/review-*.md; do
+      [ -f "$r" ] || continue
+      cp "$r" "$JOB_DIR/worktree/REVIEW-$(basename "$r" .md | sed 's/^review-//').md"
+    done
+  fi
+  if [ "$stage" = approve ]; then
+    # Approve judges a job whose gate and reviews are done. A missing or failing one stops it here.
+    [ -f "$JOB_DIR/gate.json" ] || die "$cmd" "the gate has not run for this job" "$JOB_DIR/gate.json"
+    grep -q '"passed": true' "$JOB_DIR/gate.json" || die "$cmd" "the gate did not pass for this job" "$JOB_DIR/gate.json"
+    local r n=0
+    for r in "$JOB_DIR"/review-*.md; do
+      [ -f "$r" ] || continue
+      n=$((n + 1))
+      [ "$(head -1 "$r")" = "VERDICT: PASS" ] || die "$cmd" "a review did not pass" "$r"
+    done
+    [ "$n" -gt 0 ] || die "$cmd" "the review stage has not run for this job" "$JOB_DIR/review-code.md"
+  fi
+  if [ "$stage" = review ]; then
+    [ -f "$JOB_DIR/build.md" ] || die "$cmd" "the build stage has not run for this job" "$JOB_DIR/build.md"
+    # The reviewer has no shell, so the script hands it the diff as a file.
+    git -C "$JOB_DIR/worktree" diff "$(base_of_job)" HEAD > "$JOB_DIR/diff.patch"
+    # The prompt is the shared review prompt plus the lens this run judges by.
+    { cat "$FACTORY_ROOT/factory/prompts/review.md"; echo; echo "Your lens is: $lens."; echo "Your output file is review-$lens.md in this folder."; grep -e "^$lens	" "$FACTORY_ROOT/factory/prompts/lenses.tsv" | cut -f2; } > "$JOB_DIR/prompt-review-$lens.md"
+  fi
+  return 0
+}
+
+# base_of_job: the commit the job branch was cut from.
+base_of_job() { git -C "$FACTORY_ROOT" merge-base HEAD "$FACTORY_BRANCH_PREFIX/$job"; }
+
+dry_run_stage() {
+  local issue fixture ext="${OUT##*.}" overlay wt="$JOB_DIR/worktree"
+  issue="$(job_get "$job" issue)"
+  # FACTORY_DRY_DELAY makes a dry-run stage take a moment, so a test can see jobs overlap.
+  sleep "${FACTORY_DRY_DELAY:-0}"
+  if [ "$stage" = build ]; then
+    # A canned build applies a canned change to the worktree, commits it and writes build.md
+    # from what git reports, so the claim check and the gate judge a real diff.
+    overlay="$FACTORY_ROOT/factory/fixtures/build/$issue"
+    [ -d "$overlay" ] || overlay="$FACTORY_ROOT/factory/fixtures/build/default"
+    [ -d "$overlay" ] || die "$cmd" "no canned build for dry run" "$overlay"
+    cp -R "$overlay/." "$wt/"
+    rm -f "$wt/build.md"
+    git -C "$wt" add -A
+    # A rebuild after a CHANGES verdict has nothing new to commit in a dry run, and that is fine.
+    if ! git -C "$wt" diff --cached --quiet; then
+      git -C "$wt" -c user.name=factory -c user.email=factory@localhost commit -q -m "factory: dry-run build for $job"
+    fi
+    if [ -f "$overlay/build.md" ]; then
+      # A canned build.md replaces the generated one, so a fixture can make a false claim.
+      cp "$overlay/build.md" "$JOB_DIR/build.md"
+    else
+      { echo "# Build notes"; echo; echo "Files changed:"; git -C "$wt" diff --name-only "$(base_of_job)" HEAD | sed 's/^/- /'; } > "$JOB_DIR/build.md"
+    fi
+  else
+    fixture="$FACTORY_ROOT/factory/fixtures/$stage/$issue.$ext"
+    [ -f "$fixture" ] || fixture="$FACTORY_ROOT/factory/fixtures/$stage/default.$ext"
+    # FACTORY_DRY_VERDICT=changes makes a dry-run review ask for changes, and =reject makes a dry-run
+    # intake reject. A stage with no canned file by that name keeps its normal one.
+    if [ -n "${FACTORY_DRY_VERDICT:-}" ] && [ -f "$FACTORY_ROOT/factory/fixtures/$stage/$FACTORY_DRY_VERDICT.$ext" ]; then
+      fixture="$FACTORY_ROOT/factory/fixtures/$stage/$FACTORY_DRY_VERDICT.$ext"
+    fi
+    [ -f "$fixture" ] || die "$cmd" "no canned output for dry run" "$fixture"
+    cp "$fixture" "$JOB_DIR/$OUT"
+  fi
+  printf '{"dry_run": true, "total_cost_usd": 0}\n' > "$JOB_DIR/stage-$stage.json"
+}
+
+real_stage() {
+  local prompt="$FACTORY_ROOT/factory/prompts/$stage.md" dir="$JOB_DIR"
+  [ -n "${ANTHROPIC_API_KEY:-}" ] || die "$cmd" "ANTHROPIC_API_KEY is not set in the environment" "(environment)"
+  command -v claude > /dev/null 2>&1 || die "$cmd" "claude is not on PATH" "$PATH"
+  [ "$stage" != review ] || prompt="$JOB_DIR/prompt-review-$lens.md"
+  [ -f "$prompt" ] || die "$cmd" "stage prompt is missing" "$prompt"
+  build_cmd
+  [ "$WHERE" = worktree ] && dir="$JOB_DIR/worktree"
+  (cd "$dir" && GIT_AUTHOR_NAME=factory GIT_AUTHOR_EMAIL=factory@localhost \
+    GIT_COMMITTER_NAME=factory GIT_COMMITTER_EMAIL=factory@localhost \
+    claude "${CLAUDE_ARGS[@]}" < "$prompt" > "$JOB_DIR/stage-$stage.json") ||
+    die "$cmd" "the $stage process exited non-zero" "$JOB_DIR/stage-$stage.json"
+  # The builder may write only in its worktree, so it leaves BUILD.md there for the script to collect.
+  if [ "$stage" = build ]; then
+    [ -f "$dir/BUILD.md" ] || die "$cmd" "the builder wrote no BUILD.md" "$dir/BUILD.md"
+    mv "$dir/BUILD.md" "$JOB_DIR/build.md"
+  fi
+}
+
+record_cost() {
+  "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/job.py" add-cost-from "$job" "$JOB_DIR/stage-$stage.json" ||
+    die "$cmd" "cannot read the stage cost" "$JOB_DIR/stage-$stage.json"
+}
+
+# check_stage: the stage passes only when its output file holds a known verdict.
+check_stage() {
+  case "$stage" in
+    build) "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/check.py" build "$JOB_DIR/$OUT" "$JOB_DIR/worktree" "$(base_of_job)" ;;
+    review) "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/check.py" review "$JOB_DIR/$OUT" ;;
+    *) "$FACTORY_PY" "$FACTORY_ROOT/factory/lib/check.py" "$stage" "$JOB_DIR/$OUT" ;;
+  esac
+}
+
+# pass_stage: after a stage passes, copy what later stages need into job.json.
+pass_stage() {
+  case "$stage" in
+    intake)
+      local fields decision risk surfaces
+      fields="$("$FACTORY_PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["decision"], d["risk"], json.dumps(d["surfaces"]).replace(" ", ""))' "$JOB_DIR/$OUT")"
+      read -r decision risk surfaces <<< "$fields"
+      job_set "$job" "risk=$risk" "surfaces=$surfaces"
+      [ "$decision" = reject ] && job_set "$job" status=rejected
+      ;;
+    approve)
+      # APPROVE marks the job approved. ESCALATE stops it for a person, with the reason on the pull request.
+      if [ "$(head -1 "$JOB_DIR/$OUT")" = APPROVE ]; then job_set "$job" status=approved; else job_set "$job" status=needs-human; fi
+      ;;
+  esac
+  return 0
+}
+
+MODEL=""
+if [ "$stage" = review ]; then
+  # With no lens, run every lens the routing table picked. With one, it must be one of them.
+  if [ -z "$lens" ]; then
+    if [ "${FACTORY_PRINT_CMD:-0}" = 1 ]; then lens="$("$FACTORY_ROOT/factory/bin/reviewers" "$job" | head -1 | cut -d: -f1)"; else run_all_lenses; fi
+  fi
+  case "$lens" in *[!a-z]*) die "$cmd" "a lens is lowercase letters only, got '$lens'" "$FACTORY_ROOT/stages/routing.json" ;; esac
+  entry="$("$FACTORY_ROOT/factory/bin/reviewers" "$job" | grep -e "^$lens:" || true)"
+  [ -n "$entry" ] || die "$cmd" "'$lens' is not a lens the routing table picked for this job" "$JOB_DIR/intake.json"
+  MODEL="${entry#*:}"
+fi
+stage_cfg "$stage"
+# FACTORY_PRINT_CMD=1 prints the claude command line and changes nothing, so a test can read the flags.
+if [ "${FACTORY_PRINT_CMD:-0}" = 1 ]; then
+  build_cmd
+  echo "claude ${CLAUDE_ARGS[*]}"
+  exit 0
+fi
+cd "$FACTORY_ROOT"
+
+# trace <start|end>: tests set FACTORY_TRACE to a file and read when each stage ran.
+trace() {
+  [ -z "${FACTORY_TRACE:-}" ] || "$FACTORY_PY" -c 'import sys,time; print(time.time(), sys.argv[1], sys.argv[2], sys.argv[3])' "$1" "$job" "$stage" >> "$FACTORY_TRACE"
+}
+# on_exit: record the end time, and if the stage died while the job still says running, mark it failed,
+# so a crash in the middle of a stage never leaves a job that looks alive.
+on_exit() {
+  local rc=$?
+  trace end
+  if [ "$rc" -ne 0 ] && [ "$("$FACTORY_ROOT/factory/bin/job" show "$job" 2> /dev/null | "$FACTORY_PY" -c 'import json,sys; print(json.load(sys.stdin)["status"])' 2> /dev/null)" = running ]; then
+    job_set "$job" status=failed 2> /dev/null || true
+  fi
+}
+trap on_exit EXIT
+trace start
+prepare
+job_set "$job" "stage=$stage" status=running
+rm -f "$JOB_DIR/$OUT"
+if [ "${FACTORY_DRY_RUN:-0}" = 1 ]; then dry_run_stage; else real_stage; fi
+record_cost
+if ! check_stage; then
+  job_set "$job" status=failed
+  exit 1
+fi
+if [ "$(job_get "$job" status)" = running ]; then job_set "$job" status=queued; fi
+pass_stage
+echo "$JOB_DIR/$OUT"

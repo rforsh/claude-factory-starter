@@ -1,0 +1,15 @@
+{
+  "code": {
+    "low": "haiku",
+    "medium": "sonnet",
+    "high": "opus"
+  },
+  "surfaces": {
+    "security": "opus",
+    "filesystem": "sonnet",
+    "network": "sonnet",
+    "ui": "sonnet",
+    "docs": "haiku",
+    "tests": "haiku"
+  }
+}

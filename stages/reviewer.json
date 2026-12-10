@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "Read(/{{JOB_DIR}}/**)",
+      "Grep(/{{JOB_DIR}}/**)",
+      "Glob(/{{JOB_DIR}}/**)",
+      "Write(/{{JOB_DIR}}/*.md)"
+    ],
+    "deny": [
+      "Bash",
+      "Edit",
+      "WebFetch",
+      "WebSearch",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(git push *)",
+      "Bash(git * push *)",
+      "Bash(gh pr merge *)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "network": { "allowedDomains": [] },
+    "filesystem": { "allowWrite": ["{{JOB_DIR}}"] }
+  }
+}

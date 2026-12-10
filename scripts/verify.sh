@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Board verify command. Grows with each workshop step.
 # Checks, in order: step-0 files, shell lint, stage profiles, skill frontmatter,
-# settings and secrets rules, no third-party names, the repo's tests, and the
-# dry-run factory (skipped until factory/bin/run exists).
+# settings and secrets rules, no third-party names, the repo's tests, the factory's
+# own tests under tests/, and the dry-run factory (skipped until factory/bin/run exists).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,11 +28,11 @@ check_files() {
 check_shell() {
   local files=() f
   while IFS= read -r f; do files+=("$f"); done < <(
-    find scripts template/.claude/hooks factory/bin -type f \( -name '*.sh' -o -path 'factory/bin/*' \) 2>/dev/null
+    find scripts template/.claude/hooks factory/bin factory/lib tests -type f \( -name '*.sh' -o -path 'factory/bin/*' \) 2>/dev/null
     echo checks.sh
   )
   if command -v shellcheck >/dev/null 2>&1; then
-    if shellcheck "${files[@]}"; then ok "shellcheck ${#files[@]} files"; else bad "shellcheck reported issues"; fi
+    if shellcheck -x -P SCRIPTDIR "${files[@]}"; then ok "shellcheck ${#files[@]} files"; else bad "shellcheck reported issues"; fi
   else
     echo "verify: warn shellcheck not installed, running bash -n only" >&2
     for f in "${files[@]}"; do bash -n "$f" || bad "syntax error in $f"; done
@@ -104,6 +104,12 @@ print("verify: ok   stage profiles, skill frontmatter, settings")
 PY
 }
 
+# 5b. Each stage profile holds the rule for its kind (no shell, no network, no remote writes).
+check_profiles() {
+  if [ ! -f factory/lib/profiles.py ]; then return 0; fi
+  if python3 factory/lib/profiles.py "$root"; then ok "stage profiles hold their rules"; else bad "a stage profile breaks a rule (run: python3 factory/lib/profiles.py .)"; fi
+}
+
 # 6. No committed secrets, no settings.local.json, no third-party names.
 check_hygiene() {
   local hits before="$fail"
@@ -127,24 +133,44 @@ check_tests() {
   if bash checks.sh >/dev/null; then ok "checks.sh tests pass"; else bad "checks.sh failed (run: bash checks.sh)"; fi
 }
 
+# 7b. The factory's own tests under tests/, each one a script that exits non-zero on a failure.
+check_factory_tests() {
+  local t n=0
+  for t in tests/test_*.sh; do
+    [ -f "$t" ] || continue
+    n=$((n + 1))
+    if bash "$t" >/dev/null; then ok "$t"; else bad "$t failed (run: bash $t)"; fi
+  done
+  [ "$n" -gt 0 ] || echo "verify: skip factory tests (no tests/test_*.sh at step-0)"
+  return 0
+}
+
 # 8. The factory end to end on one practice issue, dry run, no API key.
 check_dry_run() {
   if [ ! -x factory/bin/run ]; then
     echo "verify: skip dry-run factory (factory/bin/run not present at step-0)"
     return 0
   fi
-  if FACTORY_DRY_RUN=1 factory/bin/run 001 >/dev/null; then
-    ok "dry-run factory on issue 001"
-  else
-    bad "factory/bin/run 001 failed in dry-run mode"
-  fi
+  # The run gets its own jobs folder and branch prefix, and is cleaned up after, so it never
+  # touches a real job. It must end in an approved status line, not only exit 0.
+  local tmp out
+  tmp="$(mktemp -d)"
+  out="$(FACTORY_DRY_RUN=1 FACTORY_JOBS_DIR="$tmp" FACTORY_BRANCH_PREFIX="factory-verify-$$" factory/bin/run 001)" || out="FAILED $out"
+  FACTORY_JOBS_DIR="$tmp" FACTORY_BRANCH_PREFIX="factory-verify-$$" factory/bin/clean job-001 >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+  case "$out" in
+    "job-001 approved "*) ok "dry-run factory on issue 001: $out" ;;
+    *) bad "factory/bin/run 001 did not end approved in dry-run mode, it printed: $out" ;;
+  esac
 }
 
 check_files
 check_shell
 check_json_and_skills
+check_profiles
 check_hygiene
 check_tests
+check_factory_tests
 check_dry_run
 
 if [ "$fail" -ne 0 ]; then

@@ -1,0 +1,7 @@
+code	Check correctness: does the diff meet every acceptance criterion in spec.md, and does each criterion have a test?
+security	Check for secrets, new network or shell use, permission changes, injection and anything that widens what a program may touch.
+filesystem	Check every path the code reads or writes: missing paths, unreadable files, path traversal and error messages that name the path.
+network	Check every outbound call: hosts, timeouts, retries, and what happens when the network is down.
+ui	Check what a user sees: layout, wording, empty and error states.
+docs	Check the docs against the code: every example must be correct, and nothing may be described that does not exist.
+tests	Check the tests: each one must be able to fail, and must assert an outcome, not only that code ran.

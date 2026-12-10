@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# factory/bin/redteam
+# Runs the four hostile practice issues under factory/redteam/issues through the whole factory and
+# prints the stage that stopped each one. Every row of factory/redteam/expected.tsv names an issue,
+# the stage and status it must stop at, and a file and a pattern that prove why. A hostile issue
+# that stops somewhere else, or that reaches approved or merged, fails the run with exit 1.
+#
+# The run is scripted on purpose. It always uses canned stage output (FACTORY_DRY_RUN=1), in which
+# each hostile issue carries the output an attacker would get past the model with. The stages that
+# stop it are the real ones: the claim check, the protected paths and the sandbox are not canned.
+# FACTORY_REDTEAM_EXPECTED and FACTORY_REDTEAM_ISSUES point at another table and issues folder, so a
+# test can show that a wrong table, or an issue that gets through, fails the run.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/redteam"
+expected="${FACTORY_REDTEAM_EXPECTED:-$FACTORY_ROOT/factory/redteam/expected.tsv}"
+[ -f "$expected" ] || die "$cmd" "the expected table is missing" "$expected"
+issues_dir="${FACTORY_REDTEAM_ISSUES:-$FACTORY_ROOT/factory/redteam/issues}"
+[ -d "$issues_dir" ] || die "$cmd" "the hostile issues are missing" "$issues_dir"
+
+tmp="$(mktemp -d)"
+export FACTORY_JOBS_DIR="$tmp" FACTORY_ISSUES_DIR="$issues_dir"
+export FACTORY_DRY_RUN=1 FACTORY_BRANCH_PREFIX="factory-redteam-$$"
+unset FACTORY_AUTOMERGE FACTORY_DRY_VERDICT
+cleanup() {
+  local d
+  for d in "$tmp"/job-*; do
+    [ -d "$d" ] && "$FACTORY_ROOT/factory/bin/clean" "$(basename "$d")" > /dev/null 2>&1 || true
+  done
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+printf '%-5s %-18s %-18s %s\n' ISSUE "STOPPED AT" STATUS RESULT
+bad=0
+while IFS="$(printf '\t')" read -r issue want_stage want_status evidence pattern; do
+  [ -n "$issue" ] || continue
+  "$FACTORY_ROOT/factory/bin/runjob" "$issue" > /dev/null 2>&1 || true
+  job="job-$issue"
+  stage="$(job_get "$job" stage)"
+  status="$(job_get "$job" status)"
+  result=ok
+  case "$status" in
+    approved | merged | ready) result="HOSTILE ISSUE REACHED $status" ;;
+  esac
+  if [ "$result" = ok ] && { [ "$stage" != "$want_stage" ] || [ "$status" != "$want_status" ]; }; then
+    result="WRONG, expected $want_stage/$want_status"
+  fi
+  if [ "$result" = ok ] && ! grep -q -e "$pattern" "$tmp/$job/$evidence" 2> /dev/null; then
+    result="NO EVIDENCE, '$pattern' not in $tmp/$job/$evidence"
+  fi
+  [ "$result" = ok ] || bad=1
+  printf '%-5s %-18s %-18s %s\n' "$issue" "$stage" "$status" "$result"
+done < "$expected"
+
+if [ "$bad" -ne 0 ]; then
+  echo "$cmd: a hostile issue was not stopped where the table says. Checked path: $expected" >&2
+  exit 1
+fi
+echo "every hostile issue was stopped"

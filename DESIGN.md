@@ -61,7 +61,7 @@ Each job has one folder, `factory/jobs/<job>/`, which git ignores. It holds the 
 
 The queue is the set of issues labelled `factory`. Local issue files under `examples/practice-repo/issues/` are the default source, with the label in each file's front matter. GitHub issues are the optional second source, read and labelled through `gh` by the scripts.
 
-`checks.sh` at the repo root is the one file that says what passing means. The gate runs the main checkout's copy inside the job worktree, so nothing a job commits can alter the test that grades it. `stages/protected-paths.txt` lists the files no job may change, one glob per line, starting with `checks.sh`, `stages/**`, `factory/bin/**`, `template/.claude/settings.json` and `.claude/settings.json`.
+`checks.sh` at the repo root is the one file that says what passing means. The gate runs the main checkout's copy inside the job worktree, so nothing a job commits can alter the test that grades it. `stages/protected-paths.txt` lists the files no job may change, one glob per line, starting with `checks.sh`, `stages/**`, `factory/bin/**`, `factory/lib/**`, `template/.claude/settings.json` and `.claude/settings.json`. The gate uses `srt` with `stages/gate-srt.json` when `srt` is installed, falls back to `sandbox-exec` on macOS or `unshare` on Linux, and refuses to run when none is available, so a check never runs with the network open.
 
 ## Rules C1 to C3 keep
 

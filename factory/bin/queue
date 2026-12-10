@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# factory/bin/queue
+# Prints the id of every issue labelled "factory", one per line, in id order. Local issue files
+# are the default source. The label sits in each file's front matter, for example labels: [factory].
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/queue"
+[ -d "$FACTORY_ISSUES_DIR" ] || die "$cmd" "no issues folder" "$FACTORY_ISSUES_DIR"
+for f in "$FACTORY_ISSUES_DIR"/*.md; do
+  [ -f "$f" ] || continue
+  # Only the front matter counts, so an issue body that says "factory" does not queue itself.
+  if awk 'NR==1 && $0=="---"{fm=1; next} fm && $0=="---"{exit} fm && /^labels:/ && /factory/{found=1} END{exit !found}' "$f"; then
+    base="$(basename "$f")"
+    echo "${base%%-*}"
+  fi
+done

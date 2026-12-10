@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# factory/bin/runjob <issue>
+# Takes one issue through the stages in order and prints one status line at the end:
+#   <job> <status> stage=<stage> round=<n>
+# The order lives here, in code, and no model decides it. Review rounds are bounded at two.
+# The job ends approved, merged (only with FACTORY_AUTOMERGE=1), needs-human, rejected or
+# escalated. Exit 0 for each of those, 1 when a stage failed.
+set -euo pipefail
+# shellcheck source=../lib/common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cmd="factory/bin/runjob"
+issue="${1:-}"
+[ -n "$issue" ] || die "$cmd" "an issue id is required, for example 001" "$FACTORY_ISSUES_DIR"
+MAX_ROUNDS=2
+bin="$FACTORY_ROOT/factory/bin"
+
+job="job-$issue"
+[ ! -d "$FACTORY_JOBS_DIR/$job" ] || die "$cmd" "$job already exists, run factory/bin/clean $job to start it again" "$FACTORY_JOBS_DIR/$job"
+"$bin/job" new "$issue" > /dev/null
+
+# status_line: the one line a person or /factory-run reads at the end.
+status_line() {
+  echo "$job $(job_get "$job" status) stage=$(job_get "$job" stage) round=$(job_get "$job" round)"
+}
+
+# step <stage args...>: run one stage and stop the job on a failure. A stage that fails has already
+# marked the job failed and printed the path it failed on.
+step() {
+  "$bin/stage" "$@" > /dev/null || { status_line; exit 1; }
+}
+
+step intake "$job"
+if [ "$(job_get "$job" status)" = rejected ]; then status_line; exit 0; fi
+step spec "$job"
+
+round=1
+job_set "$job" round=1
+while :; do
+  step build "$job"
+  if ! "$bin/gate" "$job" > /dev/null; then status_line; exit 1; fi
+  step review "$job"
+  if [ "$(job_get "$job" status)" != changes-requested ]; then break; fi
+  # A CHANGES verdict sends the job back to build with the review files as input.
+  if [ "$round" -ge "$MAX_ROUNDS" ]; then
+    job_set "$job" status=escalated
+    status_line
+    exit 0
+  fi
+  round=$((round + 1))
+  job_set "$job" "round=$round"
+done
+
+"$bin/pr" "$job" > /dev/null || { job_set "$job" status=failed; status_line; exit 1; }
+job_set "$job" stage=review status=ready
+
+# The approve stage makes the last call. APPROVE leaves the draft pull request approved. ESCALATE
+# stops the job for a person, and the reason goes on the pull request as a comment.
+step approve "$job"
+if [ "$(job_get "$job" status)" = needs-human ]; then
+  "$bin/pr" "$job" --comment > /dev/null || true
+  status_line
+  exit 0
+fi
+
+# Merging is a choice. The default leaves the draft pull request for a person.
+if [ "${FACTORY_AUTOMERGE:-0}" = 1 ]; then
+  "$bin/merge" "$job" > /dev/null || { status_line; exit 1; }
+fi
+status_line
